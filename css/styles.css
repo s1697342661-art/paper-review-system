@@ -516,10 +516,100 @@ html, body {
   }
 }
 
-/* Auth Screen */
+/* Auth Screen - Dual Portal */
 .auth-shell {
-  max-width: 480px;
+  max-width: 500px;
   margin: 28px auto;
+}
+.auth-portal-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  background: var(--surface-subtle);
+  padding: 5px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+.auth-portal-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 11px 10px;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+.auth-portal-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.55);
+}
+.auth-portal-tab.active {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+.auth-portal-tab.active[data-auth-tab="member-login"] {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+.auth-portal-tab.active[data-auth-tab="leader-login"] {
+  background: #1d4ed8;
+  color: #ffffff;
+  border-color: #1d4ed8;
+}
+.auth-role-summary {
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border-left: 3px solid #0f172a;
+}
+.auth-role-summary.leader {
+  border-left-color: #1d4ed8;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+.auth-secondary-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  font-size: 13px;
+}
+.auth-text-link {
+  border: none;
+  background: transparent;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent, #1d4ed8);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.auth-text-link:hover {
+  text-decoration: underline;
+}
+.auth-text-link.active {
+  color: var(--text);
+  background: var(--surface-subtle);
+  text-decoration: none;
+}
+.auth-divider-dot {
+  color: var(--text-muted, #94a3b8);
+  user-select: none;
 }
 .auth-tabs {
   display: grid;
@@ -545,6 +635,19 @@ html, body {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-sm);
+}
+.btn-danger-outline {
+  color: var(--danger);
+  border-color: rgba(220, 38, 38, 0.35);
+  background: transparent;
+}
+.btn-danger-outline:hover {
+  background: rgba(220, 38, 38, 0.06);
+}
+.invite-code-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* Session Selector Strip */
