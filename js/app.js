@@ -41,7 +41,7 @@ import { buildCsv, downloadCsvFile } from './csv.js';
 
 const state = {
   mode: 'unconfigured', // 'supabase' | 'sandbox' | 'unconfigured'
-  authTab: 'login', // 'login' | 'signup' | 'recover'
+  authTab: 'member-login', // 'member-login' | 'leader-login' | 'signup' | 'recover'
   view: 'rate', // 'rate' | 'analytics' | 'admin'
   user: null, // { id, email }
   profile: null, // { id, full_name, student_no, role }
@@ -475,8 +475,10 @@ async function refreshSupabaseData(options = {}) {
     }
 
     loadDraftForSession(getActiveSession());
+    return true;
   } catch (err) {
     if (!silent) showToast(err.message || '加载云端数据失败', 'error', 6500);
+    return false;
   }
 }
 
@@ -622,7 +624,7 @@ function openResetPasswordModal(recoveryAccessToken) {
           state.recoveryToken = null;
           state.user = null;
           state.profile = null;
-          state.authTab = 'login';
+          state.authTab = 'member-login';
           closeModal();
           render();
           showToast('密码已更新！请使用新密码登录系统', 'success', 6500);
@@ -1271,6 +1273,13 @@ function renderHeader() {
 
 function renderAuthView(main) {
   const configured = isSupabaseConfigured();
+  const isLoginTab = state.authTab === 'member-login' || state.authTab === 'leader-login';
+  const portal = state.authTab === 'leader-login' ? 'leader' : 'member';
+  const roleSummary =
+    portal === 'leader'
+      ? '可建场次、查看实名统计与提交进度、导出脱敏反馈单、管理邀请码与成员角色。'
+      : '仅可对非本人主讲的场次评分与提建议，无法查看他人评分或姓名。';
+
   main.innerHTML = `
     <div class="auth-shell">
       <div class="card">
@@ -1297,12 +1306,21 @@ function renderAuthView(main) {
           </div>
         `
             : `
-          <div class="auth-tabs" role="tablist" aria-label="账号操作">
-            <button type="button" role="tab" class="auth-tab ${state.authTab === 'login' ? 'active' : ''}" data-auth-tab="login">登录</button>
-            <button type="button" role="tab" class="auth-tab ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
-            <button type="button" role="tab" class="auth-tab ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
+          <div class="auth-portal-tabs" role="tablist" aria-label="登录入口">
+            <button type="button" role="tab" aria-selected="${state.authTab === 'member-login'}" class="auth-portal-tab ${state.authTab === 'member-login' ? 'active' : ''}" data-auth-tab="member-login">组员登录</button>
+            <button type="button" role="tab" aria-selected="${state.authTab === 'leader-login'}" class="auth-portal-tab ${state.authTab === 'leader-login' ? 'active' : ''}" data-auth-tab="leader-login">组长登录</button>
           </div>
+          ${
+            isLoginTab
+              ? `<p class="auth-role-summary ${portal === 'leader' ? 'leader' : ''}">${esc(roleSummary)}</p>`
+              : ''
+          }
           <div id="auth-form-mount"></div>
+          <div class="auth-secondary-links" aria-label="其他账号操作">
+            <button type="button" class="auth-text-link ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
+            <span class="auth-divider-dot" aria-hidden="true">·</span>
+            <button type="button" class="auth-text-link ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
+          </div>
         `
         }
       </div>
@@ -1324,7 +1342,7 @@ function renderAuthView(main) {
   });
 
   const mount = main.querySelector('#auth-form-mount');
-  if (state.authTab === 'login') {
+  if (isLoginTab) {
     mount.innerHTML = `
       <form id="login-form">
         <div class="field">
@@ -1335,7 +1353,7 @@ function renderAuthView(main) {
           <label for="login-password">密码</label>
           <input id="login-password" class="input" type="password" required autocomplete="current-password" placeholder="请输入密码" />
         </div>
-        <button type="submit" class="btn btn-primary btn-block">登录系统</button>
+        <button type="submit" class="btn btn-primary btn-block">${portal === 'leader' ? '进入组长管理视图' : '进入组员评分视图'}</button>
       </form>
     `;
     mount.querySelector('#login-form').addEventListener('submit', async (e) => {
@@ -1348,7 +1366,48 @@ function renderAuthView(main) {
         const res = await auth.signIn({ email, password });
         state.mode = 'supabase';
         state.user = res.user;
-        await refreshSupabaseData();
+        const ok = await refreshSupabaseData();
+        if (!ok) {
+          try {
+            await auth.signOut();
+          } catch {
+            clearSession();
+          }
+          state.user = null;
+          state.profile = null;
+          render();
+          return;
+        }
+
+        const actualRole = state.profile?.role;
+        // 真实 RBAC 校验（不信任前端入口 Tab）
+        if (portal === 'leader' && actualRole !== 'leader') {
+          try {
+            await auth.signOut();
+          } catch {
+            clearSession();
+          }
+          state.user = null;
+          state.profile = null;
+          state.profiles = [];
+          state.sessions = [];
+          state.ratings = [];
+          state.inviteCodes = [];
+          state.auditLogs = [];
+          state.authTab = 'member-login';
+          render();
+          showToast('该账号为普通成员，请从「组员登录」入口进入', 'error', 6500);
+          return;
+        }
+
+        if (portal === 'member' && actualRole === 'leader') {
+          state.view = 'analytics';
+          render();
+          showToast('已识别为组长账号，已进入管理视图', 'info', 5000);
+          return;
+        }
+
+        state.view = actualRole === 'leader' ? 'analytics' : 'rate';
         render();
         showToast('登录成功', 'success');
       } catch (err) {
@@ -1395,16 +1454,22 @@ function renderAuthView(main) {
           fullName: mount.querySelector('#su-name').value,
           studentNo: mount.querySelector('#su-no').value,
           email: mount.querySelector('#su-email').value,
-          password: mount.querySelector('#su-password').value
+          password: mount.querySelector('#su-password').value,
+          redirectTo: `${window.location.origin}${window.location.pathname}`
         });
         if (res.access_token && res.user) {
           state.mode = 'supabase';
           state.user = res.user;
-          await refreshSupabaseData();
+          const ok = await refreshSupabaseData();
+          if (ok) {
+            state.view = state.profile?.role === 'leader' ? 'analytics' : 'rate';
+          }
           render();
-          showToast('注册成功并已自动登录', 'success');
+          if (ok) {
+            showToast('注册成功并已自动登录', 'success');
+          }
         } else {
-          state.authTab = 'login';
+          state.authTab = 'member-login';
           renderAuthView(main);
           showToast('注册请求已提交，请前往邮箱点击确认链接后登录', 'info', 7000);
         }
@@ -1430,7 +1495,7 @@ function renderAuthView(main) {
       const btn = e.target.querySelector('button[type="submit"]');
       btn.disabled = true;
       try {
-        await auth.resetPassword(mount.querySelector('#rc-email').value, window.location.origin);
+        await auth.resetPassword(mount.querySelector('#rc-email').value, `${window.location.origin}${window.location.pathname}`);
         showToast('若该邮箱已注册，重置链接已发送，请查收收件箱', 'success', 6000);
       } catch (err) {
         showToast(err.message || '发送失败', 'error');
@@ -1914,6 +1979,140 @@ function renderAnalyticsView(main, session) {
   });
 }
 
+function generateInviteCode(role) {
+  const prefix = role === 'leader' ? 'LDR' : 'MEM';
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let rand = '';
+  if (window.crypto && window.crypto.getRandomValues) {
+    const buf = new Uint8Array(6);
+    window.crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length; i += 1) {
+      rand += chars[buf[i] % chars.length];
+    }
+  } else {
+    for (let i = 0; i < 6; i += 1) {
+      rand += chars[Math.floor(Math.random() * chars.length)];
+    }
+  }
+  return `${prefix}-${rand}-${new Date().getFullYear()}`;
+}
+
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  return ok;
+}
+
+function openCreateInviteModal() {
+  openModal({
+    title: '生成封闭邀请码',
+    bodyHtml: `
+      <form id="create-invite-form">
+        <div class="field">
+          <label for="inv-role">邀请码角色 *</label>
+          <select id="inv-role" class="select">
+            <option value="member">组员邀请码（member，默认 50 次）</option>
+            <option value="leader">组长邀请码（leader，默认 1 次）</option>
+          </select>
+        </div>
+        <div id="inv-leader-warning" class="alert alert-danger hidden" style="font-size:12.5px;">
+          <strong>高权限安全提醒：</strong>组长邀请码仅限私发给管理员，切勿发大群。
+        </div>
+        <div class="form-row cols-2">
+          <div class="field">
+            <label for="inv-max-uses">最大使用人数 *</label>
+            <input id="inv-max-uses" class="input" type="number" min="1" max="1000" required value="50" />
+          </div>
+          <div class="field">
+            <label for="inv-note">备注（选填）</label>
+            <input id="inv-note" class="input" maxlength="80" placeholder="例如：2026 春季组会" />
+          </div>
+        </div>
+        <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+          <button type="button" class="btn btn-sm" id="inv-cancel">取消</button>
+          <button type="submit" class="btn btn-primary btn-sm">立即生成</button>
+        </div>
+      </form>
+    `,
+    onMount(dialog) {
+      const roleEl = dialog.querySelector('#inv-role');
+      const maxUsesEl = dialog.querySelector('#inv-max-uses');
+      const noteEl = dialog.querySelector('#inv-note');
+      const warnEl = dialog.querySelector('#inv-leader-warning');
+
+      roleEl.addEventListener('change', () => {
+        if (roleEl.value === 'leader') {
+          warnEl.classList.remove('hidden');
+          maxUsesEl.value = '1';
+          noteEl.placeholder = '例如：交接给副组长/管理员';
+        } else {
+          warnEl.classList.add('hidden');
+          maxUsesEl.value = '50';
+          noteEl.placeholder = '例如：2026 春季组会';
+        }
+      });
+
+      dialog.querySelector('#inv-cancel')?.addEventListener('click', closeModal);
+
+      dialog.querySelector('#create-invite-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const role = roleEl.value === 'leader' ? 'leader' : 'member';
+        const maxUses = Math.max(1, Math.min(1000, Math.floor(Number(maxUsesEl.value) || (role === 'leader' ? 1 : 50))));
+        const note = noteEl.value.trim() || (role === 'leader' ? '组长私发邀请码' : '组员邀请码');
+        const code = generateInviteCode(role);
+        const submitBtn = e.target.querySelector('button[type="submit"]');
+        submitBtn.disabled = true;
+        try {
+          if (state.mode === 'sandbox') {
+            state.inviteCodes.unshift({
+              code,
+              role,
+              max_uses: maxUses,
+              used_count: 0,
+              expires_at: null,
+              active: true,
+              note,
+              created_at: new Date().toISOString()
+            });
+            persistSandboxState();
+          } else {
+            await db.createInviteCode({ code, role, max_uses: maxUses, active: true, note });
+            await refreshSupabaseData();
+          }
+          await recordAudit('CREATE_INVITE_CODE', 'invite_code', code, { role, max_uses: maxUses, note });
+          closeModal();
+          render();
+          showToast(`已生成${role === 'leader' ? '组长' : '组员'}邀请码：${code}`, 'success', 6500);
+        } catch (err) {
+          showToast(err.message || '生成邀请码失败', 'error');
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+    }
+  });
+}
+
 function renderAdminView(main) {
   const sessionsRows = state.sessions
     .map((s) => {
@@ -1937,16 +2136,45 @@ function renderAdminView(main) {
     })
     .join('');
 
+  const memberRows = state.profiles
+    .map((p) => {
+      const isSelf = String(p.id) === String(state.user?.id);
+      const nextRole = p.role === 'leader' ? 'member' : 'leader';
+      return `
+      <tr>
+        <td>
+          <strong>${esc(p.full_name)}</strong>
+          ${isSelf ? '<span class="muted" style="font-size:12px;">（当前登录）</span>' : ''}
+        </td>
+        <td>${esc(p.student_no || '—')}</td>
+        <td><span class="role-pill ${p.role === 'leader' ? 'leader' : ''}">${p.role === 'leader' ? '组长' : '成员'}</span></td>
+        <td style="white-space:nowrap;">
+          ${
+            isSelf
+              ? '<span class="muted" style="font-size:12px;">不可调整自身角色</span>'
+              : `<button type="button" class="btn btn-sm ${p.role === 'leader' ? 'btn-danger-outline' : 'btn-primary'}" data-change-role="${esc(p.id)}" data-next-role="${nextRole}">${p.role === 'leader' ? '设为组员' : '设为组长'}</button>`
+          }
+        </td>
+      </tr>
+    `;
+    })
+    .join('');
+
   const inviteRows = state.inviteCodes
     .map(
       (c) => `
       <tr>
-        <td><code style="font-weight:700;">${esc(c.code)}</code></td>
-        <td>${c.role === 'leader' ? '组长' : '成员'}</td>
+        <td>
+          <div class="invite-code-cell">
+            <code style="font-weight:700;">${esc(c.code)}</code>
+            <button type="button" class="btn btn-sm btn-ghost" data-copy-invite="${esc(c.code)}">复制</button>
+          </div>
+        </td>
+        <td><span class="role-pill ${c.role === 'leader' ? 'leader' : ''}">${c.role === 'leader' ? '组长' : '组员'}</span></td>
         <td>${c.used_count} / ${c.max_uses}</td>
         <td><span class="badge ${c.active ? 'badge-collecting' : 'badge-closed'}">${c.active ? '启用中' : '已停用'}</span></td>
         <td>${esc(c.note || '—')}</td>
-        <td>
+        <td style="white-space:nowrap;">
           <button type="button" class="btn btn-sm" data-toggle-invite="${esc(c.code)}">${c.active ? '停用' : '启用'}</button>
         </td>
       </tr>
@@ -1988,7 +2216,22 @@ function renderAdminView(main) {
     <div class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">封闭邀请码管理</h2>
+          <h2 class="card-title">成员与权限</h2>
+          <p class="card-subtitle">直接在界面升降级组长/组员（无需打开 SQL Editor）；已禁止组长自行降级以防误锁</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>姓名</th><th>学号</th><th>当前角色</th><th>操作</th></tr></thead>
+          <tbody>${memberRows || '<tr><td colspan="4" class="empty-state">暂无成员记录</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">邀请码管理</h2>
           <p class="card-subtitle">新成员注册必须携带有效邀请码；严禁任何将成员密码重置为弱密码的入口</p>
         </div>
         <button type="button" class="btn btn-sm btn-primary" id="btn-new-invite">+ 生成邀请码</button>
@@ -2088,31 +2331,57 @@ function renderAdminView(main) {
     });
   });
 
-  main.querySelector('#btn-new-invite')?.addEventListener('click', async () => {
-    const code = `LAB-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${new Date().getFullYear()}`;
-    try {
-      if (state.mode === 'sandbox') {
-        state.inviteCodes.unshift({
-          code,
-          role: 'member',
-          max_uses: 20,
-          used_count: 0,
-          expires_at: null,
-          active: true,
-          note: '组长手动生成',
-          created_at: new Date().toISOString()
-        });
-        persistSandboxState();
-      } else {
-        await db.createInviteCode({ code, role: 'member', max_uses: 20, active: true, note: '组长控制台生成' });
-        await refreshSupabaseData();
+  main.querySelectorAll('[data-change-role]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const targetId = btn.dataset.changeRole;
+      const nextRole = btn.dataset.nextRole === 'leader' ? 'leader' : 'member';
+      if (String(targetId) === String(state.user?.id)) {
+        showToast('为防止锁定后台，不允许调整当前登录账号的角色', 'warn');
+        return;
       }
-      await recordAudit('CREATE_INVITE_CODE', 'invite_code', code, { role: 'member', max_uses: 20 });
-      render();
-      showToast(`已生成新邀请码：${code}`, 'success', 6000);
-    } catch (err) {
-      showToast(err.message || '生成邀请码失败', 'error');
-    }
+      const target = state.profiles.find((p) => String(p.id) === String(targetId));
+      if (!target) return;
+      const actionLabel = nextRole === 'leader' ? '设为组长' : '设为组员';
+      if (!window.confirm(`确认将「${target.full_name}」${actionLabel}吗？`)) return;
+      btn.disabled = true;
+      try {
+        const prevRole = target.role;
+        if (state.mode === 'sandbox') {
+          target.role = nextRole;
+          persistSandboxState();
+        } else {
+          await db.updateUserRole(target.id, nextRole);
+          await refreshSupabaseData();
+        }
+        await recordAudit('CHANGE_USER_ROLE', 'profile', target.id, {
+          full_name: target.full_name,
+          from: prevRole,
+          to: nextRole
+        });
+        render();
+        showToast(`已将「${target.full_name}」${actionLabel}`, 'success');
+      } catch (err) {
+        showToast(err.message || '角色更新失败', 'error', 6500);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  main.querySelector('#btn-new-invite')?.addEventListener('click', () => {
+    openCreateInviteModal();
+  });
+
+  main.querySelectorAll('[data-copy-invite]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const code = btn.dataset.copyInvite;
+      const ok = await copyTextToClipboard(code);
+      if (ok) {
+        showToast(`已复制邀请码：${code}`, 'success');
+      } else {
+        showToast(`请手动复制：${code}`, 'info', 6000);
+      }
+    });
   });
 
   main.querySelectorAll('[data-toggle-invite]').forEach((btn) => {
