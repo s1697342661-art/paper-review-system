@@ -1,0 +1,2275 @@
+/**
+ * Paper Review System Pro — 主应用控制器 (Vanilla ES Modules)
+ *
+ * 严格遵循代码审查整改项：
+ * 1. 真实 Supabase Auth + PostgREST 后端（未配置时显示透明 Setup/Preview 提示）
+ * 2. 无隐藏 leader/123456 后门密码；封闭邀请制注册 + 自助邮箱重置密码
+ * 3. 评分初始全部为未选择 (null)，禁止默认 8 分；强制 >= 8 字建设性文字反馈
+ * 4. 运行时严格校验截止状态、防自评、分数范围；失败时保留草稿并显示错误 Toast
+ * 5. 完整 JSON 备份导出/校验恢复、RFC-4180 安全 CSV 导出、脱敏打乱主讲人反馈单
+ * 6. 完整无障碍弹窗（role="dialog" / aria-modal / Esc / Focus Trap / Focus Return）
+ */
+
+import { CONFIG, isSupabaseConfigured } from './config.js';
+import { auth, db, clearSession, getStoredSession } from './supabase.js';
+import {
+  DIMENSIONS,
+  QUICK_TAGS,
+  getDefaultWeights,
+  createEmptyScores,
+  validateWeights,
+  validateRatingSubmission,
+  computeSessionStats,
+  computeHistoricalAverage,
+  computeWeightedScore,
+  countMeaningfulChars,
+  buildBlindedFeedbackSheet,
+  validateBackupSchema
+} from './stats.js';
+import {
+  renderRadarChartSvg,
+  renderDistributionChartSvg,
+  renderStdDevBarsHtml,
+  renderAttentionBarsHtml
+} from './charts.js';
+import { renderQrSvg } from './qr.js';
+import { buildCsv, downloadCsvFile } from './csv.js';
+
+// ============================================================================
+// 状态管理
+// ============================================================================
+
+const state = {
+  mode: 'unconfigured', // 'supabase' | 'sandbox' | 'unconfigured'
+  authTab: 'login', // 'login' | 'signup' | 'recover'
+  view: 'rate', // 'rate' | 'analytics' | 'admin'
+  user: null, // { id, email }
+  profile: null, // { id, full_name, student_no, role }
+  profiles: [], // leader only in supabase mode
+  sessions: [],
+  ratings: [], // leader sees all; member sees own in supabase mode
+  inviteCodes: [],
+  auditLogs: [],
+  activeSessionId: null,
+  draft: {
+    sessionId: null,
+    scores: createEmptyScores(),
+    tags: [],
+    strengths: '',
+    suggestions: ''
+  },
+  submitting: false,
+  loading: true,
+  lastModalTrigger: null,
+  pollTimer: null,
+  qrModalSessionId: null,
+  recoveryToken: null
+};
+
+// ============================================================================
+// 安全工具：HTML 转义、Toast、Storage 封装（绝不静默吞错）
+// ============================================================================
+
+function esc(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatDateTime(iso) {
+  if (!iso) return '未设置时间';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function isLeader() {
+  return state.profile?.role === 'leader';
+}
+
+function getActiveSession() {
+  if (!state.sessions.length) return null;
+  const found = state.sessions.find((s) => String(s.id) === String(state.activeSessionId));
+  return found || state.sessions[0];
+}
+
+function isSessionSpeaker(session) {
+  if (!session || !state.user) return false;
+  return Boolean(session.speaker_user_id && String(session.speaker_user_id) === String(state.user.id));
+}
+
+function genId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+/**
+ * 弹出可见 Toast（error / warn / success / info）
+ */
+function showToast(message, type = 'info', durationMs = 4500) {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+  const toast = document.createElement('div');
+  toast.className = `toast ${type}`;
+  toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  toast.innerHTML = `
+    <span>${esc(message)}</span>
+    <button type="button" class="toast-close" aria-label="关闭通知">×</button>
+  `;
+  const close = () => {
+    if (toast.parentNode) toast.parentNode.removeChild(toast);
+  };
+  toast.querySelector('.toast-close').addEventListener('click', close);
+  container.appendChild(toast);
+  if (durationMs > 0) {
+    setTimeout(close, durationMs);
+  }
+}
+
+function safeStorageGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch (err) {
+    showToast(`读取本地存储失败：${err.message}`, 'error');
+    return null;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err) {
+    showToast(`写入本地存储失败（存储空间可能已满）：${err.message}`, 'error');
+    return false;
+  }
+}
+
+function safeStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch (err) {
+    showToast(`清理本地存储失败：${err.message}`, 'error');
+  }
+}
+
+// ============================================================================
+// 草稿保存与恢复（提交失败时绝不丢失用户输入）
+// ============================================================================
+
+function getDraftKey(sessionId) {
+  const uid = state.user?.id || 'anon';
+  return `${CONFIG.DRAFT_STORAGE_PREFIX}${state.mode}_${uid}_${sessionId}`;
+}
+
+function saveDraft() {
+  if (!state.draft.sessionId) return;
+  safeStorageSet(getDraftKey(state.draft.sessionId), JSON.stringify(state.draft));
+}
+
+function loadDraftForSession(session) {
+  if (!session) return;
+  const existingRating = state.ratings.find(
+    (r) =>
+      String(r.session_id) === String(session.id) &&
+      String(r.user_id) === String(state.user?.id || '')
+  );
+
+  // 优先恢复未提交草稿；若无草稿再回填已有评分；否则严格保持全 null（杜绝默认 8 分）
+  const rawDraft = safeStorageGet(getDraftKey(session.id));
+  if (rawDraft) {
+    try {
+      const parsed = JSON.parse(rawDraft);
+      if (parsed && typeof parsed === 'object' && parsed.scores) {
+        state.draft = {
+          sessionId: session.id,
+          scores: { ...createEmptyScores(), ...parsed.scores },
+          tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+          strengths: String(parsed.strengths || ''),
+          suggestions: String(parsed.suggestions || '')
+        };
+        return;
+      }
+    } catch (err) {
+      showToast(`草稿解析失败，已重置表单：${err.message}`, 'warn');
+    }
+  }
+
+  if (existingRating) {
+    state.draft = {
+      sessionId: session.id,
+      scores: { ...createEmptyScores(), ...existingRating.scores },
+      tags: Array.isArray(existingRating.tags) ? [...existingRating.tags] : [],
+      strengths: String(existingRating.strengths || ''),
+      suggestions: String(existingRating.suggestions || '')
+    };
+  } else {
+    state.draft = {
+      sessionId: session.id,
+      scores: createEmptyScores(),
+      tags: [],
+      strengths: '',
+      suggestions: ''
+    };
+  }
+}
+
+function clearDraft(sessionId) {
+  if (!sessionId) return;
+  safeStorageRemove(getDraftKey(sessionId));
+}
+
+// ============================================================================
+// 仅本地体验（无云端）沙盒数据初始化 —— 与生产模式严格隔离
+// ============================================================================
+
+function createInitialSandboxData() {
+  const leaderId = 'sandbox-leader';
+  const member1 = 'sandbox-member-1';
+  const member2 = 'sandbox-member-2';
+  const member3 = 'sandbox-member-3';
+  const member4 = 'sandbox-member-4';
+  const s1Id = 'sandbox-session-1';
+  const s2Id = 'sandbox-session-2';
+
+  return {
+    profiles: [
+      { id: leaderId, full_name: '组长（体验视角）', student_no: 'LAB001', role: 'leader', created_at: '2026-12-01T08:00:00Z' },
+      { id: member1, full_name: '林思远', student_no: '202601', role: 'member', created_at: '2026-12-02T08:00:00Z' },
+      { id: member2, full_name: '陈知微', student_no: '202602', role: 'member', created_at: '2026-12-02T08:05:00Z' },
+      { id: member3, full_name: '周明哲', student_no: '202603', role: 'member', created_at: '2026-12-02T08:10:00Z' },
+      { id: member4, full_name: '赵雨桐', student_no: '202604', role: 'member', created_at: '2026-12-02T08:15:00Z' }
+    ],
+    sessions: [
+      {
+        id: s2Id,
+        title: 'Attention Is All You Need 精读与变体对比',
+        speaker_name: '陈知微',
+        speaker_user_id: member2,
+        scheduled_at: '2026-12-24T19:00:00Z',
+        venue: '理科楼 B402 / 腾讯会议',
+        paper_url: 'https://arxiv.org/abs/1706.03762',
+        status: 'collecting',
+        min_reveal_count: 3,
+        target_count: 4,
+        weights: getDefaultWeights(),
+        weights_locked: true,
+        expected_voter_ids: [leaderId, member1, member3, member4],
+        created_at: '2026-12-20T10:00:00Z'
+      },
+      {
+        id: s1Id,
+        title: 'Deep Residual Learning (ResNet) 复现汇报',
+        speaker_name: '林思远',
+        speaker_user_id: member1,
+        scheduled_at: '2026-12-17T19:00:00Z',
+        venue: '理科楼 B402',
+        paper_url: 'https://arxiv.org/abs/1512.03385',
+        status: 'closed',
+        min_reveal_count: 3,
+        target_count: 4,
+        weights: getDefaultWeights(),
+        weights_locked: true,
+        expected_voter_ids: [leaderId, member2, member3, member4],
+        created_at: '2026-12-10T10:00:00Z'
+      }
+    ],
+    ratings: [
+      {
+        id: 'sr-1',
+        session_id: s2Id,
+        user_id: member1,
+        scores: { topic_value: 9, method_depth: 8, logic_clarity: 8, slides_visual: 7, qa_performance: 7, critical_thinking: 6 },
+        tags: ['动机清晰', '公式讲得透', '缺少局限分析'],
+        strengths: 'Scaled Dot-Product 矩阵维度变化画得很清楚，听一遍就跟上了。',
+        suggestions: '可以补充讨论为什么在极长序列下复杂度成为瓶颈，以及和 FlashAttention 的关系？',
+        created_at: '2026-12-24T11:00:00Z',
+        updated_at: '2026-12-24T11:00:00Z'
+      },
+      {
+        id: 'sr-2',
+        session_id: s2Id,
+        user_id: member3,
+        scores: { topic_value: 8, method_depth: 7, logic_clarity: 9, slides_visual: 8, qa_performance: 8, critical_thinking: 7 },
+        tags: ['节奏把控好', '示意图很棒'],
+        strengths: '整体叙事很流畅，把 RNN 难以并行的痛点讲得很透彻。',
+        suggestions: '位置编码部分推导略快，建议增加一页直观波形对比图。',
+        created_at: '2026-12-24T11:05:00Z',
+        updated_at: '2026-12-24T11:05:00Z'
+      },
+      {
+        id: 'sr-3',
+        session_id: s1Id,
+        user_id: member2,
+        scores: { topic_value: 8, method_depth: 8, logic_clarity: 7, slides_visual: 7, qa_performance: 8, critical_thinking: 8 },
+        tags: ['实验对比扎实', '批判性视角强'],
+        strengths: '退化问题与过拟合的区别辨析得非常到位，复现曲线很扎实。',
+        suggestions: '表格字号稍微有点小，后排同学看不太清误差棒数值。',
+        created_at: '2026-12-17T12:00:00Z',
+        updated_at: '2026-12-17T12:00:00Z'
+      },
+      {
+        id: 'sr-4',
+        session_id: s1Id,
+        user_id: member4,
+        scores: { topic_value: 9, method_depth: 7, logic_clarity: 8, slides_visual: 8, qa_performance: 7, critical_thinking: 7 },
+        tags: ['动机清晰', '节奏偏快'],
+        strengths: '残差连接的梯度流分析清晰易懂。',
+        suggestions: 'BatchNorm 位置变体（Pre-LN vs Post-LN）能否在下周顺带对比一下？',
+        created_at: '2026-12-17T12:08:00Z',
+        updated_at: '2026-12-17T12:08:00Z'
+      }
+    ],
+    inviteCodes: [
+      { code: 'DEMO-2026', role: 'member', max_uses: 30, used_count: 4, expires_at: null, active: true, note: '沙盒示例邀请码', created_at: '2026-12-01T08:00:00Z' }
+    ],
+    auditLogs: [
+      { id: 1, actor_id: leaderId, action: 'SANDBOX_INIT', target_type: 'system', target_id: 'local', detail: { note: '进入仅本地体验沙盒（无云端持久化）' }, created_at: '2026-12-24T08:00:00Z' }
+    ]
+  };
+}
+
+function loadSandboxState() {
+  const raw = safeStorageGet(CONFIG.SANDBOX_STORAGE_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.sessions) && Array.isArray(parsed.ratings)) {
+        return parsed;
+      }
+    } catch (err) {
+      showToast(`本地沙盒数据损坏，已重新初始化：${err.message}`, 'warn');
+    }
+  }
+  const initial = createInitialSandboxData();
+  safeStorageSet(CONFIG.SANDBOX_STORAGE_KEY, JSON.stringify(initial));
+  return initial;
+}
+
+function persistSandboxState() {
+  const payload = {
+    profiles: state.profiles,
+    sessions: state.sessions,
+    ratings: state.ratings,
+    inviteCodes: state.inviteCodes,
+    auditLogs: state.auditLogs
+  };
+  return safeStorageSet(CONFIG.SANDBOX_STORAGE_KEY, JSON.stringify(payload));
+}
+
+function enterSandboxMode(role = 'leader') {
+  state.mode = 'sandbox';
+  const data = loadSandboxState();
+  state.profiles = data.profiles;
+  state.sessions = data.sessions;
+  state.ratings = data.ratings;
+  state.inviteCodes = data.inviteCodes || [];
+  state.auditLogs = data.auditLogs || [];
+
+  const chosen =
+    role === 'leader'
+      ? state.profiles.find((p) => p.role === 'leader')
+      : state.profiles.find((p) => p.id === 'sandbox-member-4') || state.profiles.find((p) => p.role === 'member');
+
+  state.profile = chosen;
+  state.user = { id: chosen.id, email: role === 'leader' ? 'leader-sandbox@local' : 'member-sandbox@local' };
+  state.activeSessionId = state.sessions[0]?.id || null;
+  state.view = 'rate';
+  loadDraftForSession(getActiveSession());
+  render();
+  showToast('已进入「仅本地体验（无云端）」沙盒模式，所有修改仅保存在当前浏览器', 'warn', 5000);
+}
+
+function exitSandboxMode() {
+  state.mode = isSupabaseConfigured() ? 'supabase' : 'unconfigured';
+  state.user = null;
+  state.profile = null;
+  state.profiles = [];
+  state.sessions = [];
+  state.ratings = [];
+  state.inviteCodes = [];
+  state.auditLogs = [];
+  state.activeSessionId = null;
+  render();
+}
+
+// ============================================================================
+// 审计日志辅助
+// ============================================================================
+
+async function recordAudit(action, targetType, targetId, detail = {}) {
+  if (state.mode === 'sandbox') {
+    state.auditLogs.unshift({
+      id: Date.now(),
+      actor_id: state.user?.id || null,
+      action,
+      target_type: targetType,
+      target_id: String(targetId || ''),
+      detail,
+      created_at: new Date().toISOString()
+    });
+    persistSandboxState();
+    return;
+  }
+  if (state.mode === 'supabase' && isLeader()) {
+    try {
+      await db.insertAuditLog({
+        actor_id: state.user.id,
+        action,
+        target_type: targetType,
+        target_id: String(targetId || ''),
+        detail
+      });
+    } catch (err) {
+      showToast(`审计日志写入失败：${err.message}`, 'warn');
+    }
+  }
+}
+
+// ============================================================================
+// 真实 Supabase 数据加载
+// ============================================================================
+
+async function refreshSupabaseData(options = {}) {
+  const { silent = false } = options;
+  if (!state.user) return;
+  try {
+    const profile = await db.getMyProfile(state.user.id);
+    if (!profile) {
+      throw new Error('未找到用户档案，请确认已通过有效邀请码完成注册并执行 supabase/schema.sql');
+    }
+    state.profile = profile;
+
+    const sessions = await db.listSessions();
+    state.sessions = Array.isArray(sessions) ? sessions : [];
+
+    // RLS 保证 member 只能读取自己的 ratings，leader 读取全部
+    const ratings = await db.listAllRatings();
+    state.ratings = Array.isArray(ratings) ? ratings : [];
+
+    if (profile.role === 'leader') {
+      const [profiles, inviteCodes, auditLogs] = await Promise.all([
+        db.listProfiles(),
+        db.listInviteCodes(),
+        db.listAuditLogs(80)
+      ]);
+      state.profiles = Array.isArray(profiles) ? profiles : [];
+      state.inviteCodes = Array.isArray(inviteCodes) ? inviteCodes : [];
+      state.auditLogs = Array.isArray(auditLogs) ? auditLogs : [];
+    } else {
+      state.profiles = [profile];
+      state.inviteCodes = [];
+      state.auditLogs = [];
+    }
+
+    if (!state.activeSessionId || !state.sessions.some((s) => s.id === state.activeSessionId)) {
+      const urlSession = new URLSearchParams(window.location.search).get('session');
+      const matched = urlSession && state.sessions.find((s) => s.id === urlSession);
+      state.activeSessionId = matched ? matched.id : state.sessions[0]?.id || null;
+    }
+
+    loadDraftForSession(getActiveSession());
+  } catch (err) {
+    if (!silent) showToast(err.message || '加载云端数据失败', 'error', 6500);
+  }
+}
+
+// ============================================================================
+// 密码找回 Token 解析与实时轮询（组长统计页 / 投屏二维码弹窗每 10s 自动刷新）
+// ============================================================================
+
+function parseRecoveryFromUrl() {
+  const hashStr = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  const hashParams = new URLSearchParams(hashStr);
+  const queryParams = new URLSearchParams(window.location.search);
+
+  const errorDesc = hashParams.get('error_description') || queryParams.get('error_description') || '';
+  const errorCode = hashParams.get('error_code') || queryParams.get('error_code') || '';
+  const type = hashParams.get('type') || queryParams.get('type') || '';
+  const accessToken = hashParams.get('access_token') || queryParams.get('access_token') || '';
+  if (type === 'recovery') {
+    return { isRecovery: true, accessToken, errorDesc: '', errorCode: '' };
+  }
+  if (errorDesc || errorCode) {
+    return { isRecovery: false, accessToken: '', errorDesc: decodeURIComponent(errorDesc.replace(/\+/g, ' ')), errorCode };
+  }
+  return { isRecovery: false, accessToken: '', errorDesc: '', errorCode: '' };
+}
+
+function clearRecoveryUrl() {
+  const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+  window.history.replaceState({}, document.title, cleanUrl);
+}
+
+function toLocalDateTimeInput(iso) {
+  let d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) {
+    d = new Date();
+    const mins = d.getMinutes();
+    const nextHalf = mins < 30 ? 30 : 60;
+    d.setMinutes(nextHalf, 0, 0);
+  }
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function stopLivePolling() {
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+}
+
+function shouldPollNow() {
+  if (state.mode !== 'supabase' || !state.user || document.hidden) return false;
+  if (state.qrModalSessionId) return true;
+  return state.view === 'analytics' && isLeader();
+}
+
+function syncLivePolling() {
+  if (!shouldPollNow()) {
+    stopLivePolling();
+    return;
+  }
+  if (state.pollTimer) return;
+  state.pollTimer = setInterval(async () => {
+    if (!shouldPollNow()) {
+      stopLivePolling();
+      return;
+    }
+    const prevKey = `${state.ratings.length}:${state.sessions.map((s) => `${s.id}:${s.status}`).join(',')}`;
+    await refreshSupabaseData({ silent: true });
+    const nextKey = `${state.ratings.length}:${state.sessions.map((s) => `${s.id}:${s.status}`).join(',')}`;
+
+    if (state.qrModalSessionId) {
+      const s = state.sessions.find((x) => String(x.id) === String(state.qrModalSessionId));
+      const countEl = document.getElementById('qr-live-count');
+      const statusEl = document.getElementById('qr-live-status');
+      if (s && countEl) {
+        const sr = state.ratings.filter((r) => String(r.session_id) === String(s.id));
+        const st = computeSessionStats(s, sr, { profileRoleById: getProfileRoleMap() });
+        countEl.textContent = `${st.n} / ${st.expectedCount}`;
+      }
+      if (s && statusEl) {
+        statusEl.textContent = s.status === 'collecting' ? '收集评分中' : '已截止';
+      }
+    } else if (state.view === 'analytics' && isLeader() && prevKey !== nextKey) {
+      const main = document.getElementById('main-content');
+      const session = getActiveSession();
+      if (main && session) renderAnalyticsView(main, session);
+    }
+  }, CONFIG.POLL_INTERVAL_MS || 10000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  syncLivePolling();
+});
+
+function openResetPasswordModal(recoveryAccessToken) {
+  openModal({
+    title: '设置新密码',
+    bodyHtml: `
+      <form id="new-password-form">
+        <div class="alert alert-info" style="font-size:13px;">
+          已检测到密码重置链接。请为您的账号设置新密码（至少 8 位），保存后请使用新密码重新登录。
+        </div>
+        <div class="field">
+          <label for="np-password">新密码 *</label>
+          <input id="np-password" class="input" type="password" required minlength="8" autocomplete="new-password" placeholder="至少 8 位字符" />
+        </div>
+        <div class="field">
+          <label for="np-confirm">确认新密码 *</label>
+          <input id="np-confirm" class="input" type="password" required minlength="8" autocomplete="new-password" placeholder="再次输入新密码" />
+        </div>
+        <div class="toolbar-row" style="justify-content:flex-end;">
+          <button type="button" class="btn" id="np-cancel-btn">取消</button>
+          <button type="submit" class="btn btn-primary">确认更新密码</button>
+        </div>
+      </form>
+    `,
+    onMount(dialog) {
+      dialog.querySelector('#np-cancel-btn')?.addEventListener('click', () => {
+        clearRecoveryUrl();
+        state.recoveryToken = null;
+        closeModal();
+      });
+      dialog.querySelector('#new-password-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const pwd = dialog.querySelector('#np-password').value;
+        const confirmPwd = dialog.querySelector('#np-confirm').value;
+        if (pwd.length < 8) {
+          showToast('新密码长度至少需要 8 位字符', 'error');
+          return;
+        }
+        if (pwd !== confirmPwd) {
+          showToast('两次输入的密码不一致', 'error');
+          return;
+        }
+        const btn = e.target.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        try {
+          await auth.updatePassword(pwd, recoveryAccessToken);
+          clearRecoveryUrl();
+          clearSession();
+          state.recoveryToken = null;
+          state.user = null;
+          state.profile = null;
+          state.authTab = 'login';
+          closeModal();
+          render();
+          showToast('密码已更新！请使用新密码登录系统', 'success', 6500);
+        } catch (err) {
+          showToast(err.message || '密码更新失败，请重新申请重置邮件', 'error', 6500);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+  });
+}
+
+// ============================================================================
+// 无障碍弹窗引擎（role="dialog", aria-modal, Esc, Focus Trap, Focus Return）
+// ============================================================================
+
+let activeKeydownHandler = null;
+
+function openModal({ title, bodyHtml, wide = false, onMount = null }) {
+  const root = document.getElementById('modal-root');
+  if (!root) return;
+  state.lastModalTrigger = document.activeElement;
+
+  root.classList.remove('hidden');
+  root.setAttribute('aria-hidden', 'false');
+  root.innerHTML = `
+    <div class="modal-dialog ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title-el">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modal-title-el">${esc(title)}</h3>
+        <button type="button" class="modal-close" data-modal-close aria-label="关闭弹窗">×</button>
+      </div>
+      <div class="modal-body">${bodyHtml}</div>
+    </div>
+  `;
+
+  const dialog = root.querySelector('.modal-dialog');
+  const closeBtn = root.querySelector('[data-modal-close]');
+  closeBtn.addEventListener('click', closeModal);
+  root.onclick = (e) => {
+    if (e.target === root) closeModal();
+  };
+
+  if (activeKeydownHandler) {
+    document.removeEventListener('keydown', activeKeydownHandler);
+  }
+  activeKeydownHandler = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusable = dialog.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  };
+  document.addEventListener('keydown', activeKeydownHandler);
+
+  closeBtn.focus();
+  if (typeof onMount === 'function') onMount(dialog);
+}
+
+function closeModal() {
+  const root = document.getElementById('modal-root');
+  if (!root) return;
+  root.classList.add('hidden');
+  root.setAttribute('aria-hidden', 'true');
+  root.innerHTML = '';
+  if (activeKeydownHandler) {
+    document.removeEventListener('keydown', activeKeydownHandler);
+    activeKeydownHandler = null;
+  }
+  state.qrModalSessionId = null;
+  if (state.recoveryToken) {
+    clearRecoveryUrl();
+    state.recoveryToken = null;
+  }
+  syncLivePolling();
+  if (state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
+    state.lastModalTrigger.focus();
+    state.lastModalTrigger = null;
+  }
+}
+
+// ============================================================================
+// 弹窗内容：部署指南、二维码投屏、脱敏反馈单、新建/编辑场次、重置确认
+// ============================================================================
+
+function openDeployGuideModal() {
+  openModal({
+    title: '5 分钟上线部署指南（Supabase + GitHub + Vercel）',
+    wide: true,
+    bodyHtml: `
+      <div class="alert alert-info">
+        完整图文说明已附在项目根目录 <code>DEPLOY_GUIDE.md</code> 与 <code>README.md</code> 中。
+      </div>
+      <ol style="padding-left:20px;line-height:1.8;font-size:14px;">
+        <li><strong>创建 Supabase 项目</strong>：登录 Supabase Dashboard 新建免费项目，记住数据库密码。</li>
+        <li><strong>执行建表与 RLS 脚本</strong>：进入 <em>SQL Editor</em>，完整粘贴并运行 <code>supabase/schema.sql</code>。</li>
+        <li><strong>生成私密邀请码</strong>：为安全起见，系统不预置任何公开默认邀请码。请在 SQL Editor 运行：
+          <pre class="code-block">insert into public.invite_codes (code, role, max_uses, note, active)
+values ('替换为你的随机私密邀请码', 'member', 1, '首位组长注册用', true);</pre>
+        </li>
+        <li><strong>填入配置密钥</strong>：<code>js/config.js</code> 已预填您的 <code>SUPABASE_URL</code>，只需从 <em>Project Settings → API</em> 复制 <code>anon public key</code> 填入。<strong>切勿填写 service_role key！</strong></li>
+        <li><strong>配置 Auth 回调 URL</strong>：在 <em>Authentication → URL Configuration</em> 中填入 Vercel 正式域名作为 <code>Site URL</code> 与 <code>Redirect URLs</code>，确保忘记密码邮件能正确跳回本页。</li>
+        <li><strong>注册并提权首位组长</strong>：使用你创建的私密邀请码注册账号，再在 SQL Editor 执行：
+          <pre class="code-block">update public.profiles
+set role = 'leader'
+where id = (select id from auth.users where email = '你的组长邮箱@example.com');</pre>
+        </li>
+        <li><strong>推送 GitHub 并接入 Vercel</strong>：导入仓库，Framework Preset 选 <em>Other</em>，直接 Deploy 即可上线（项目自带 <code>vercel.json</code> 安全响应头与 SPA 重写）。</li>
+      </ol>
+      <div class="toolbar-row" style="justify-content:flex-end;margin-top:12px;">
+        <button type="button" class="btn btn-primary" data-modal-close>知道了</button>
+      </div>
+    `
+  });
+}
+
+function openQrModal(session) {
+  if (!session) return;
+  const shareUrl = `${window.location.origin}${window.location.pathname}?session=${encodeURIComponent(session.id)}`;
+  let qrSvg = '';
+  try {
+    qrSvg = renderQrSvg(shareUrl, { sizePx: 230 });
+  } catch (err) {
+    qrSvg = `<div class="alert alert-danger">二维码生成失败：${esc(err.message)}</div>`;
+  }
+
+  const sessionRatings = state.ratings.filter((r) => String(r.session_id) === String(session.id));
+  const stats = computeSessionStats(session, sessionRatings, {
+    profileRoleById: getProfileRoleMap()
+  });
+
+  openModal({
+    title: '投屏 / 扫码评分二维码',
+    wide: true,
+    bodyHtml: `
+      <div class="presenter-grid">
+        <div class="qr-box">
+          ${qrSvg}
+          <span class="badge badge-info">离线 ISO/IEC 18004 · 微信可扫</span>
+        </div>
+        <div>
+          <h4 style="margin:0 0 6px;font-size:18px;">${esc(session.title)}</h4>
+          <p class="muted" style="margin:0 0 12px;">
+            主讲人：<strong>${esc(session.speaker_name)}</strong> · ${esc(formatDateTime(session.scheduled_at))}
+          </p>
+          <div class="grid-kpi" style="grid-template-columns:repeat(2,1fr);margin-bottom:12px;">
+            <div class="kpi-box">
+              <div class="kpi-label">收分状态</div>
+              <div class="kpi-value" id="qr-live-status" style="font-size:18px;">${session.status === 'collecting' ? '收集评分中' : '已截止'}</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-label">已交 / 应评${state.mode === 'supabase' ? '（10s 自动刷新）' : ''}</div>
+              <div class="kpi-value" id="qr-live-count" style="font-size:18px;">${stats.n} / ${stats.expectedCount}</div>
+            </div>
+          </div>
+          <div class="qr-url">${esc(shareUrl)}</div>
+          <div class="toolbar-row" style="margin-top:10px;">
+            <button type="button" class="btn btn-primary btn-sm" id="copy-share-url">复制场次链接</button>
+            <button type="button" class="btn btn-sm" id="print-qr-btn">打印 / 另存 PDF</button>
+          </div>
+        </div>
+      </div>
+    `,
+    onMount(dialog) {
+      state.qrModalSessionId = session.id;
+      syncLivePolling();
+      dialog.querySelector('#copy-share-url')?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          showToast('场次链接已复制到剪贴板', 'success');
+        } catch {
+          showToast('浏览器限制剪贴板访问，请手动选中上方链接复制', 'warn');
+        }
+      });
+      dialog.querySelector('#print-qr-btn')?.addEventListener('click', () => window.print());
+    }
+  });
+}
+
+async function openBlindedFeedbackModal(session) {
+  if (!session) return;
+
+  let rawEntries = [];
+  if (state.mode === 'supabase') {
+    try {
+      rawEntries = await db.getBlindedFeedback(session.id);
+    } catch (err) {
+      showToast(err.message || '获取脱敏反馈失败', 'error');
+      return;
+    }
+  } else {
+    const localRatings = state.ratings.filter((r) => String(r.session_id) === String(session.id));
+    if (
+      !isLeader() &&
+      session.status !== 'closed' &&
+      localRatings.length < Number(session.min_reveal_count || CONFIG.DEFAULT_MIN_REVEAL_COUNT)
+    ) {
+      showToast(`尚未达到公开阈值（需至少 ${session.min_reveal_count} 份或等待截止）`, 'warn');
+      return;
+    }
+    rawEntries = localRatings;
+  }
+
+  const sheet = buildBlindedFeedbackSheet(session, rawEntries || []);
+  const renderList = (items, emptyText) => {
+    if (!items.length) return `<p class="empty-inline">${esc(emptyText)}</p>`;
+    return `<ul class="feedback-list">${items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
+  };
+
+  openModal({
+    title: `主讲人脱敏反馈单 · ${session.speaker_name}`,
+    wide: true,
+    bodyHtml: `
+      <div class="alert alert-info">
+        <strong>${esc(sheet.label)}</strong> · 共 ${sheet.totalCount} 份匿名反馈。<br />
+        ${esc(sheet.privacyNotice)}
+      </div>
+      <div class="feedback-section">
+        <h4>做得好的地方（${sheet.wellDone.length}）</h4>
+        ${renderList(sheet.wellDone, '暂无记录')}
+      </div>
+      <div class="feedback-section">
+        <h4>最值得改进的一点（${sheet.topImprovements.length}）</h4>
+        ${renderList(sheet.topImprovements, '暂无记录')}
+      </div>
+      <div class="feedback-section">
+        <h4>大家遗留的问题 / 追问（${sheet.openQuestions.length}）</h4>
+        ${renderList(sheet.openQuestions, '暂无显式提问')}
+      </div>
+      <div class="toolbar-row no-print" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-sm" id="export-blind-csv">导出脱敏反馈 CSV</button>
+        <button type="button" class="btn btn-primary btn-sm" id="print-blind-btn">打印反馈单</button>
+      </div>
+    `,
+    onMount(dialog) {
+      dialog.querySelector('#print-blind-btn')?.addEventListener('click', () => window.print());
+      dialog.querySelector('#export-blind-csv')?.addEventListener('click', () => {
+        const csv = buildCsv(
+          ['标签', '做得好的地方', '改进建议与追问'],
+          sheet.entries.map((e) => [e.tags.join(' / '), e.strengths, e.suggestions])
+        );
+        downloadCsvFile(`blinded-feedback-${session.id}.csv`, csv);
+        recordAudit('EXPORT_BLINDED_CSV', 'session', session.id, { count: sheet.totalCount });
+        showToast('已导出脱敏打乱反馈单 CSV（含 BOM 与公式注入防护）', 'success');
+      });
+    }
+  });
+}
+
+function openSessionEditorModal(existingSession = null) {
+  const isEdit = Boolean(existingSession);
+  const weights = existingSession?.weights ? { ...existingSession.weights } : getDefaultWeights();
+  const locked = Boolean(
+    existingSession?.weights_locked ||
+      (existingSession && state.ratings.some((r) => String(r.session_id) === String(existingSession.id)))
+  );
+
+  const memberOptions = state.profiles
+    .map(
+      (p) =>
+        `<option value="${esc(p.id)}" ${String(existingSession?.speaker_user_id) === String(p.id) ? 'selected' : ''}>${esc(p.full_name)}（${p.role === 'leader' ? '组长' : '成员'}）</option>`
+    )
+    .join('');
+
+  const expectedIds = new Set((existingSession?.expected_voter_ids || []).map(String));
+  const voterChecks = state.profiles
+    .map(
+      (p) => `
+      <label style="display:inline-flex;align-items:center;gap:5px;margin-right:12px;font-size:13px;">
+        <input type="checkbox" name="expected_voter" value="${esc(p.id)}" ${!isEdit || expectedIds.has(String(p.id)) ? 'checked' : ''} ${locked ? 'disabled' : ''} />
+        ${esc(p.full_name)}
+      </label>
+    `
+    )
+    .join('');
+
+  const weightInputs = DIMENSIONS.map(
+    (d) => `
+    <div class="field" style="margin-bottom:8px;">
+      <label for="w-${d.key}">${esc(d.shortLabel)}（%）</label>
+      <input id="w-${d.key}" name="w_${d.key}" type="number" min="0" max="100" step="1" class="input" value="${esc(weights[d.key])}" ${locked ? 'disabled' : ''} />
+    </div>
+  `
+  ).join('');
+
+  openModal({
+    title: isEdit ? '编辑分享场次' : '新建论文分享场次',
+    wide: true,
+    bodyHtml: `
+      <form id="session-editor-form">
+        <div class="field">
+          <label for="se-title">论文标题 *</label>
+          <input id="se-title" class="input" required value="${esc(existingSession?.title || '')}" placeholder="例如：FlashAttention: Fast and Memory-Efficient Exact Attention" />
+        </div>
+        <div class="form-row cols-2">
+          <div class="field">
+            <label for="se-speaker-name">主讲人姓名 *</label>
+            <input id="se-speaker-name" class="input" required value="${esc(existingSession?.speaker_name || '')}" placeholder="填写主讲人真实姓名" />
+          </div>
+          <div class="field">
+            <label for="se-speaker-uid">绑定主讲人账号（必填，防自评）*</label>
+            <select id="se-speaker-uid" class="select" required ${locked ? 'disabled' : ''}>
+              <option value="" disabled ${!existingSession?.speaker_user_id ? 'selected' : ''}>请选择主讲人账号</option>
+              ${memberOptions}
+            </select>
+          </div>
+        </div>
+        <div class="form-row cols-3">
+          <div class="field">
+            <label for="se-scheduled-at">分享时间 *</label>
+            <input id="se-scheduled-at" class="input" type="datetime-local" required value="${esc(toLocalDateTimeInput(existingSession?.scheduled_at))}" />
+          </div>
+          <div class="field">
+            <label for="se-venue">地点 / 会议链接</label>
+            <input id="se-venue" class="input" value="${esc(existingSession?.venue || '')}" placeholder="例如：理科楼 B402 / 腾讯会议" />
+          </div>
+          <div class="field">
+            <label for="se-url">论文链接</label>
+            <input id="se-url" class="input" type="url" value="${esc(existingSession?.paper_url || '')}" placeholder="https://arxiv.org/abs/..." />
+          </div>
+        </div>
+        <div class="form-row cols-3">
+          <div class="field">
+            <label for="se-status">状态</label>
+            <select id="se-status" class="select">
+              <option value="collecting" ${existingSession?.status !== 'closed' ? 'selected' : ''}>收分中</option>
+              <option value="closed" ${existingSession?.status === 'closed' ? 'selected' : ''}>已截止</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="se-min-reveal">公开阈值（份）</label>
+            <input id="se-min-reveal" class="input" type="number" min="1" max="200" value="${esc(existingSession?.min_reveal_count ?? 3)}" />
+          </div>
+          <div class="field">
+            <label for="se-target">备用应评人数</label>
+            <input id="se-target" class="input" type="number" min="1" max="500" value="${esc(existingSession?.target_count ?? Math.max(1, state.profiles.length - 1))}" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>应评成员范围（统计分母会自动剔除主讲人）</label>
+          <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;">
+            ${voterChecks || '<span class="muted">暂无成员列表</span>'}
+          </div>
+        </div>
+
+        <div class="divider"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <strong style="font-size:14px;">六维度权重（整数 0–100，总和必须 = 100%）</strong>
+          ${locked ? '<span class="badge badge-warn">已有评分 · 权重已锁定</span>' : '<span class="badge badge-info">可调整</span>'}
+        </div>
+        <div class="form-row cols-3">${weightInputs}</div>
+
+        <div class="toolbar-row" style="justify-content:flex-end;margin-top:14px;">
+          <button type="button" class="btn" data-modal-close>取消</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? '保存修改' : '创建场次'}</button>
+        </div>
+      </form>
+    `,
+    onMount(dialog) {
+      const form = dialog.querySelector('#session-editor-form');
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = dialog.querySelector('#se-title').value.trim();
+        const speaker_name = dialog.querySelector('#se-speaker-name').value.trim();
+        const speaker_user_id = locked
+          ? existingSession.speaker_user_id
+          : (dialog.querySelector('#se-speaker-uid').value || '');
+        if (!speaker_user_id) {
+          showToast('必须绑定主讲人账号，以防止数据库层自评漏洞', 'error');
+          return;
+        }
+        const rawScheduled = dialog.querySelector('#se-scheduled-at').value;
+        const scheduledDate = rawScheduled ? new Date(rawScheduled) : new Date();
+        if (Number.isNaN(scheduledDate.getTime())) {
+          showToast('请填写有效的分享日期与时间', 'error');
+          return;
+        }
+        const scheduled_at = scheduledDate.toISOString();
+        const venue = dialog.querySelector('#se-venue').value.trim();
+        const paper_url = dialog.querySelector('#se-url').value.trim();
+        const status = dialog.querySelector('#se-status').value;
+        const min_reveal_count = Number(dialog.querySelector('#se-min-reveal').value) || 3;
+        const target_count = Number(dialog.querySelector('#se-target').value) || 1;
+        const expected_voter_ids = locked
+          ? (existingSession.expected_voter_ids || [])
+          : [...dialog.querySelectorAll('input[name="expected_voter"]:checked')]
+              .map((el) => el.value)
+              .filter((id) => id !== speaker_user_id);
+
+        const nextWeights = {};
+        for (const d of DIMENSIONS) {
+          nextWeights[d.key] = locked
+            ? Number(existingSession.weights[d.key])
+            : Number(dialog.querySelector(`#w-${d.key}`).value);
+        }
+        const wCheck = validateWeights(nextWeights);
+        if (!wCheck.valid) {
+          showToast(wCheck.error, 'error');
+          return;
+        }
+
+        const payload = {
+          title,
+          speaker_name,
+          scheduled_at,
+          venue,
+          paper_url,
+          status,
+          min_reveal_count,
+          target_count,
+          ...(locked ? {} : { speaker_user_id, expected_voter_ids, weights: nextWeights })
+        };
+
+        try {
+          if (state.mode === 'sandbox') {
+            if (isEdit) {
+              Object.assign(existingSession, payload);
+            } else {
+              const created = {
+                id: genId(),
+                ...payload,
+                weights: nextWeights,
+                weights_locked: false,
+                created_at: new Date().toISOString()
+              };
+              state.sessions.unshift(created);
+              state.activeSessionId = created.id;
+            }
+            persistSandboxState();
+            await recordAudit(isEdit ? 'UPDATE_SESSION' : 'CREATE_SESSION', 'session', isEdit ? existingSession.id : state.activeSessionId, { title, status });
+          } else {
+            if (isEdit) {
+              await db.updateSession(existingSession.id, payload);
+              await recordAudit(status === 'closed' && existingSession.status !== 'closed' ? 'CLOSE_SESSION' : 'UPDATE_SESSION', 'session', existingSession.id, { title, status });
+            } else {
+              const created = await db.createSession({
+                ...payload,
+                weights: nextWeights
+              });
+              state.activeSessionId = created.id;
+              await recordAudit('CREATE_SESSION', 'session', created.id, { title });
+            }
+            await refreshSupabaseData();
+          }
+          closeModal();
+          render();
+          showToast(isEdit ? '场次已更新' : '新场次已创建', 'success');
+        } catch (err) {
+          showToast(err.message || '保存场次失败', 'error');
+        }
+      });
+    }
+  });
+}
+
+function openSandboxResetModal() {
+  openModal({
+    title: '重置本地沙盒数据',
+    bodyHtml: `
+      <div class="alert alert-danger">
+        此操作仅在「本地体验沙盒」可用，将清空您当前浏览器里的沙盒场次、评分与草稿，并恢复初始演示数据。云端生产数据绝不会受此影响。
+      </div>
+      <div class="field">
+        <label for="reset-confirm-input">请输入 <code>RESET</code> 确认重置：</label>
+        <input id="reset-confirm-input" class="input" placeholder="RESET" autocomplete="off" />
+      </div>
+      <div class="toolbar-row" style="justify-content:flex-end;">
+        <button type="button" class="btn" data-modal-close>取消</button>
+        <button type="button" class="btn btn-danger" id="confirm-reset-btn" disabled>确认重置沙盒</button>
+      </div>
+    `,
+    onMount(dialog) {
+      const input = dialog.querySelector('#reset-confirm-input');
+      const btn = dialog.querySelector('#confirm-reset-btn');
+      input.addEventListener('input', () => {
+        btn.disabled = input.value.trim() !== 'RESET';
+      });
+      btn.addEventListener('click', () => {
+        if (input.value.trim() !== 'RESET') return;
+        safeStorageRemove(CONFIG.SANDBOX_STORAGE_KEY);
+        enterSandboxMode(isLeader() ? 'leader' : 'member');
+        closeModal();
+        showToast('沙盒数据已重置为初始状态', 'success');
+      });
+    }
+  });
+}
+
+// ============================================================================
+// 辅助映射
+// ============================================================================
+
+function getProfileRoleMap() {
+  const map = {};
+  for (const p of state.profiles) {
+    map[String(p.id)] = p.role;
+  }
+  return map;
+}
+
+function getProfileName(userId) {
+  const p = state.profiles.find((x) => String(x.id) === String(userId));
+  return p ? p.full_name : '未知成员';
+}
+
+// ============================================================================
+// 渲染函数
+// ============================================================================
+
+function renderSetupBanner() {
+  const banner = document.getElementById('setup-banner');
+  if (!banner) return;
+
+  if (state.mode === 'supabase') {
+    banner.classList.add('hidden');
+    banner.innerHTML = '';
+    return;
+  }
+
+  banner.classList.remove('hidden');
+  if (state.mode === 'sandbox') {
+    banner.innerHTML = `
+      <div class="setup-banner-inner">
+        <div class="setup-banner-text">
+          <span class="setup-badge">仅本地体验（无云端）</span>
+          <span>当前运行在浏览器沙盒模式，数据不会上传到云端服务器。</span>
+        </div>
+        <div class="setup-banner-actions">
+          <button type="button" class="btn btn-sm btn-dark-outline" id="sb-switch-role">
+            切换为${isLeader() ? '普通成员视角' : '组长视角'}
+          </button>
+          <button type="button" class="btn btn-sm btn-dark-outline" id="sb-guide-btn">部署指南</button>
+          <button type="button" class="btn btn-sm btn-dark-outline" id="sb-exit-btn">退出体验</button>
+        </div>
+      </div>
+    `;
+    banner.querySelector('#sb-switch-role')?.addEventListener('click', () => {
+      enterSandboxMode(isLeader() ? 'member' : 'leader');
+    });
+    banner.querySelector('#sb-guide-btn')?.addEventListener('click', openDeployGuideModal);
+    banner.querySelector('#sb-exit-btn')?.addEventListener('click', exitSandboxMode);
+    return;
+  }
+
+  banner.innerHTML = `
+    <div class="setup-banner-inner">
+      <div class="setup-banner-text">
+        <span class="setup-badge">未配置云端后端</span>
+        <span>尚未在 <code>js/config.js</code> 填写 <code>SUPABASE_ANON_KEY</code>（项目 URL 已预填）。生产登录已禁用任何内置默认密码。</span>
+      </div>
+      <div class="setup-banner-actions">
+        <button type="button" class="btn btn-sm btn-dark-outline" id="setup-guide-btn">查看 5 分钟部署指南</button>
+        <button type="button" class="btn btn-sm btn-primary" id="setup-sandbox-btn">进入仅本地体验（无云端）</button>
+      </div>
+    </div>
+  `;
+  banner.querySelector('#setup-guide-btn')?.addEventListener('click', openDeployGuideModal);
+  banner.querySelector('#setup-sandbox-btn')?.addEventListener('click', () => enterSandboxMode('leader'));
+}
+
+function renderHeader() {
+  const modeEl = document.getElementById('mode-indicator');
+  const navEl = document.getElementById('header-nav');
+  const actionsEl = document.getElementById('header-actions');
+
+  if (modeEl) {
+    modeEl.textContent =
+      state.mode === 'supabase'
+        ? 'Supabase 云端生产模式（RLS 已启用）'
+        : state.mode === 'sandbox'
+          ? '仅本地体验（无云端）'
+          : '待配置模式 · Setup Required';
+  }
+
+  if (!state.user || !state.profile) {
+    navEl.innerHTML = '';
+    actionsEl.innerHTML = `<button type="button" class="btn btn-sm" id="hdr-guide-btn">部署指南</button>`;
+    actionsEl.querySelector('#hdr-guide-btn')?.addEventListener('click', openDeployGuideModal);
+    return;
+  }
+
+  const tabs = [
+    { id: 'rate', label: '提交评分' },
+    { id: 'analytics', label: isLeader() ? '统计与实名总览' : '提交状态与隐私说明' }
+  ];
+  if (isLeader()) {
+    tabs.push({ id: 'admin', label: '场次与治理' });
+  }
+
+  navEl.innerHTML = tabs
+    .map(
+      (t) =>
+        `<button type="button" class="nav-btn ${state.view === t.id ? 'active' : ''}" data-nav="${t.id}">${esc(t.label)}</button>`
+    )
+    .join('');
+
+  navEl.querySelectorAll('[data-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.view = btn.dataset.nav;
+      render();
+    });
+  });
+
+  actionsEl.innerHTML = `
+    <span class="user-chip">
+      <span>${esc(state.profile.full_name)}</span>
+      <span class="role-pill ${isLeader() ? 'leader' : ''}">${isLeader() ? '组长' : '成员'}</span>
+    </span>
+    <button type="button" class="btn btn-sm btn-ghost" id="hdr-logout-btn">退出</button>
+  `;
+  actionsEl.querySelector('#hdr-logout-btn')?.addEventListener('click', async () => {
+    stopLivePolling();
+    if (state.mode === 'sandbox') {
+      exitSandboxMode();
+      return;
+    }
+    try {
+      await auth.signOut();
+    } catch {
+      clearSession();
+    }
+    state.user = null;
+    state.profile = null;
+    state.sessions = [];
+    state.ratings = [];
+    render();
+    showToast('已安全退出登录', 'success');
+  });
+}
+
+function renderAuthView(main) {
+  const configured = isSupabaseConfigured();
+  main.innerHTML = `
+    <div class="auth-shell">
+      <div class="card">
+        <div style="margin-bottom:14px;">
+          <h1 style="margin:0;font-size:22px;">论文分享评分系统</h1>
+          <p class="card-subtitle">封闭邀请制 · 实名认证 · Supabase PostgreSQL RLS 权限保护</p>
+        </div>
+
+        <div class="alert alert-info" style="font-size:12.5px;">
+          ${esc(CONFIG.PRIVACY_NOTICE)}
+        </div>
+
+        ${
+          !configured
+            ? `
+          <div class="alert alert-warn">
+            <strong>云端尚未配置</strong>：当前 <code>js/config.js</code> 中的 Supabase 地址与密钥为空。
+            为杜绝安全隐患，本系统<strong>不提供</strong>任何硬编码 <code>leader / 123456</code> 默认登录账号。
+            <div class="toolbar-row" style="margin-top:10px;">
+              <button type="button" class="btn btn-primary btn-sm" id="auth-sandbox-leader">体验组长视角（本地沙盒）</button>
+              <button type="button" class="btn btn-sm" id="auth-sandbox-member">体验成员视角（本地沙盒）</button>
+              <button type="button" class="btn btn-sm" id="auth-open-guide">查看部署指南</button>
+            </div>
+          </div>
+        `
+            : `
+          <div class="auth-tabs" role="tablist" aria-label="账号操作">
+            <button type="button" role="tab" class="auth-tab ${state.authTab === 'login' ? 'active' : ''}" data-auth-tab="login">登录</button>
+            <button type="button" role="tab" class="auth-tab ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
+            <button type="button" role="tab" class="auth-tab ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
+          </div>
+          <div id="auth-form-mount"></div>
+        `
+        }
+      </div>
+    </div>
+  `;
+
+  if (!configured) {
+    main.querySelector('#auth-sandbox-leader')?.addEventListener('click', () => enterSandboxMode('leader'));
+    main.querySelector('#auth-sandbox-member')?.addEventListener('click', () => enterSandboxMode('member'));
+    main.querySelector('#auth-open-guide')?.addEventListener('click', openDeployGuideModal);
+    return;
+  }
+
+  main.querySelectorAll('[data-auth-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.authTab = btn.dataset.authTab;
+      renderAuthView(main);
+    });
+  });
+
+  const mount = main.querySelector('#auth-form-mount');
+  if (state.authTab === 'login') {
+    mount.innerHTML = `
+      <form id="login-form">
+        <div class="field">
+          <label for="login-email">邮箱</label>
+          <input id="login-email" class="input" type="email" required autocomplete="email" placeholder="you@university.edu.cn" />
+        </div>
+        <div class="field">
+          <label for="login-password">密码</label>
+          <input id="login-password" class="input" type="password" required autocomplete="current-password" placeholder="请输入密码" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">登录系统</button>
+      </form>
+    `;
+    mount.querySelector('#login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = mount.querySelector('#login-email').value.trim();
+      const password = mount.querySelector('#login-password').value;
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+      submitBtn.disabled = true;
+      try {
+        const res = await auth.signIn({ email, password });
+        state.mode = 'supabase';
+        state.user = res.user;
+        await refreshSupabaseData();
+        render();
+        showToast('登录成功', 'success');
+      } catch (err) {
+        showToast(err.message || '登录失败', 'error');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+  } else if (state.authTab === 'signup') {
+    mount.innerHTML = `
+      <form id="signup-form">
+        <div class="field">
+          <label for="su-invite">邀请码 *</label>
+          <input id="su-invite" class="input" required autocomplete="off" placeholder="向组长获取（区分不敏感）" />
+        </div>
+        <div class="form-row cols-2">
+          <div class="field">
+            <label for="su-name">真实姓名 *</label>
+            <input id="su-name" class="input" required placeholder="例如：张三" />
+          </div>
+          <div class="field">
+            <label for="su-no">学号（选填）</label>
+            <input id="su-no" class="input" placeholder="例如：2026xxxx" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="su-email">邮箱 *</label>
+          <input id="su-email" class="input" type="email" required autocomplete="email" placeholder="you@university.edu.cn" />
+        </div>
+        <div class="field">
+          <label for="su-password">设置密码（至少 8 位） *</label>
+          <input id="su-password" class="input" type="password" required minlength="8" autocomplete="new-password" placeholder="请设置强密码" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">验证邀请码并注册</button>
+      </form>
+    `;
+    mount.querySelector('#signup-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      try {
+        const res = await auth.signUp({
+          inviteCode: mount.querySelector('#su-invite').value,
+          fullName: mount.querySelector('#su-name').value,
+          studentNo: mount.querySelector('#su-no').value,
+          email: mount.querySelector('#su-email').value,
+          password: mount.querySelector('#su-password').value
+        });
+        if (res.access_token && res.user) {
+          state.mode = 'supabase';
+          state.user = res.user;
+          await refreshSupabaseData();
+          render();
+          showToast('注册成功并已自动登录', 'success');
+        } else {
+          state.authTab = 'login';
+          renderAuthView(main);
+          showToast('注册请求已提交，请前往邮箱点击确认链接后登录', 'info', 7000);
+        }
+      } catch (err) {
+        showToast(err.message || '注册失败', 'error', 6500);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  } else {
+    mount.innerHTML = `
+      <form id="recover-form">
+        <p class="hint" style="margin-top:0;">本系统不提供管理员重置为固定弱密码功能。输入注册邮箱后，Supabase 将发送一次性自助重置链接。</p>
+        <div class="field">
+          <label for="rc-email">注册邮箱</label>
+          <input id="rc-email" class="input" type="email" required placeholder="you@university.edu.cn" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">发送密码重置邮件</button>
+      </form>
+    `;
+    mount.querySelector('#recover-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      try {
+        await auth.resetPassword(mount.querySelector('#rc-email').value, window.location.origin);
+        showToast('若该邮箱已注册，重置链接已发送，请查收收件箱', 'success', 6000);
+      } catch (err) {
+        showToast(err.message || '发送失败', 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+}
+
+function renderSessionBar(session) {
+  const options = state.sessions
+    .map(
+      (s) =>
+        `<option value="${esc(s.id)}" ${String(s.id) === String(session?.id) ? 'selected' : ''}>${esc(s.title)}（${esc(s.speaker_name)}）</option>`
+    )
+    .join('');
+
+  return `
+    <div class="session-bar">
+      <div class="session-meta">
+        <div class="session-meta-top">
+          <select id="session-switcher" class="select" style="max-width:460px;font-weight:600;" aria-label="切换分享场次">
+            ${options}
+          </select>
+          <span class="badge ${session.status === 'collecting' ? 'badge-collecting' : 'badge-closed'}">
+            ${session.status === 'collecting' ? '收集评分中' : '已截止收分'}
+          </span>
+        </div>
+        <div class="session-meta-sub">
+          <span>主讲人：<strong>${esc(session.speaker_name)}</strong></span>
+          <span>时间：${esc(formatDateTime(session.scheduled_at))}</span>
+          ${session.venue ? `<span>地点：${esc(session.venue)}</span>` : ''}
+          ${session.paper_url ? `<a href="${esc(session.paper_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary);">论文链接 ↗</a>` : ''}
+        </div>
+      </div>
+      <div class="session-controls">
+        <button type="button" class="btn btn-sm" id="btn-open-qr">扫码投屏</button>
+        <button type="button" class="btn btn-sm" id="btn-open-blind">脱敏反馈单</button>
+      </div>
+    </div>
+  `;
+}
+
+function attachSessionBarEvents(container, session) {
+  container.querySelector('#session-switcher')?.addEventListener('change', (e) => {
+    state.activeSessionId = e.target.value;
+    loadDraftForSession(getActiveSession());
+    render();
+  });
+  container.querySelector('#btn-open-qr')?.addEventListener('click', () => openQrModal(session));
+  container.querySelector('#btn-open-blind')?.addEventListener('click', () => openBlindedFeedbackModal(session));
+}
+
+function renderRateView(main, session) {
+  const weights = session.weights || getDefaultWeights();
+  const speakerBlocked = isSessionSpeaker(session);
+  const closedBlocked = session.status !== 'collecting';
+  const readOnly = speakerBlocked || closedBlocked;
+  const existing = state.ratings.find(
+    (r) => String(r.session_id) === String(session.id) && String(r.user_id) === String(state.user?.id)
+  );
+
+  const selectedCount = DIMENSIONS.filter(
+    (d) => Number.isInteger(state.draft.scores[d.key]) && state.draft.scores[d.key] >= 1 && state.draft.scores[d.key] <= 10
+  ).length;
+  const feedbackChars =
+    countMeaningfulChars(state.draft.strengths) + countMeaningfulChars(state.draft.suggestions);
+  const currentWeighted =
+    selectedCount === DIMENSIONS.length ? computeWeightedScore(state.draft.scores, weights) : null;
+
+  const dimensionsHtml = DIMENSIONS.map((d) => {
+    const val = state.draft.scores[d.key];
+    const buttons = Array.from({ length: 10 }, (_, idx) => idx + 1)
+      .map(
+        (score) => `
+        <button type="button" class="score-btn ${val === score ? 'active' : ''}" data-dim="${d.key}" data-score="${score}" ${readOnly ? 'disabled' : ''} aria-pressed="${val === score}">
+          ${score}
+        </button>`
+      )
+      .join('');
+
+    const inRange = (rangeStr) => {
+      if (!Number.isInteger(val)) return false;
+      const [lo, hi] = rangeStr.split('-').map(Number);
+      return val >= lo && val <= hi;
+    };
+
+    const anchors = Object.entries(d.anchors)
+      .map(
+        ([range, desc]) => `
+        <div class="anchor-item ${inRange(range) ? 'active' : ''}">
+          <span class="anchor-range">${range}</span>
+          <span>${esc(desc)}</span>
+        </div>`
+      )
+      .join('');
+
+    return `
+      <div class="dimension-card ${Number.isInteger(val) ? 'selected' : 'unselected'}">
+        <div class="dimension-top">
+          <span class="dimension-name">${esc(d.label)}</span>
+          <span class="dimension-weight">权重 ${esc(weights[d.key] ?? d.defaultWeight)}% · 当前：<strong>${Number.isInteger(val) ? `${val} 分` : '未选择'}</strong></span>
+        </div>
+        <p class="dimension-desc">${esc(d.description)}</p>
+        <div class="score-picker" role="group" aria-label="${esc(d.label)}评分">${buttons}</div>
+        <div class="anchor-grid">${anchors}</div>
+      </div>
+    `;
+  }).join('');
+
+  const tagsHtml = QUICK_TAGS.map((tag) => {
+    const active = state.draft.tags.includes(tag);
+    return `<button type="button" class="tag-chip ${active ? 'active' : ''}" data-tag="${esc(tag)}" ${readOnly ? 'disabled' : ''}>${esc(tag)}</button>`;
+  }).join('');
+
+  main.innerHTML = `
+    ${renderSessionBar(session)}
+
+    ${speakerBlocked ? `<div class="alert alert-danger"><strong>已阻止自评：</strong>您是本场分享的主讲人，系统与数据库 RLS 均禁止为自己评分。</div>` : ''}
+    ${closedBlocked && !speakerBlocked ? `<div class="alert alert-warn"><strong>本场已截止收分：</strong>当前仅支持查看${existing ? '您已提交的评分' : '场次信息'}，不可再新增或修改。</div>` : ''}
+    ${existing && !readOnly ? `<div class="alert alert-success">您已提交过本场评分（当前加权总分 ${computeWeightedScore(existing.scores, weights).toFixed(2)}），截止前修改并重新提交将覆盖更新。</div>` : ''}
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">六维度量化评分（无默认分，须逐项主动选择）</h2>
+          <p class="card-subtitle">已选 ${selectedCount} / ${DIMENSIONS.length} 项${currentWeighted !== null ? ` · 实时加权总分：${currentWeighted.toFixed(2)}` : ''}</p>
+        </div>
+        <span class="badge badge-info">1–10 整数</span>
+      </div>
+      ${dimensionsHtml}
+    </div>
+
+    <div class="card">
+      <h2 class="card-title" style="margin-bottom:6px;">快捷标签（可选）</h2>
+      <div class="tag-list" style="margin-bottom:16px;">${tagsHtml}</div>
+
+      <h2 class="card-title" style="margin-bottom:6px;">建设性文字反馈（必填）</h2>
+      <p class="card-subtitle" style="margin-bottom:12px;">
+        「建议或疑问」必填 ≥ ${CONFIG.MIN_SUGGESTION_CHARS} 字（当前 <strong id="sug-char-count" style="color:${countMeaningfulChars(state.draft.suggestions) >= CONFIG.MIN_SUGGESTION_CHARS ? 'var(--success)' : 'var(--warning)'};">${countMeaningfulChars(state.draft.suggestions)}</strong> / ${CONFIG.MIN_SUGGESTION_CHARS}），合计 ≥ ${CONFIG.MIN_FEEDBACK_CHARS} 字（当前 <strong id="total-char-count">${feedbackChars}</strong> / ${CONFIG.MIN_FEEDBACK_CHARS}）
+      </p>
+      <div class="form-row cols-2">
+        <div class="field">
+          <label for="fb-strengths">做得好的地方 / 亮点（选填）</label>
+          <textarea id="fb-strengths" class="textarea" ${readOnly ? 'disabled' : ''} placeholder="例如：核心公式的维度推导非常直观，实验对比图清晰…">${esc(state.draft.strengths)}</textarea>
+        </div>
+        <div class="field">
+          <label for="fb-suggestions">建议或疑问（必填 ≥ ${CONFIG.MIN_SUGGESTION_CHARS} 字）*</label>
+          <textarea id="fb-suggestions" class="textarea" ${readOnly ? 'disabled' : ''} placeholder="例如：建议补充讨论该方法在长序列上的局限性；问：为何选择余弦退火？">${esc(state.draft.suggestions)}</textarea>
+        </div>
+      </div>
+    </div>
+
+    ${
+      readOnly
+        ? ''
+        : `
+      <div class="submit-bar">
+        <div class="submit-status">
+          维度：<strong>${selectedCount}/${DIMENSIONS.length}</strong> · 反馈：<strong>${feedbackChars}字</strong>
+          ${currentWeighted !== null ? ` · 预览总分：<strong>${currentWeighted.toFixed(2)}</strong>` : ''}
+        </div>
+        <div class="toolbar-row">
+          <button type="button" class="btn btn-sm btn-dark-outline" id="btn-clear-draft">清空重填</button>
+          <button type="button" class="btn btn-primary" id="btn-submit-rating" ${state.submitting ? 'disabled' : ''}>
+            ${state.submitting ? '提交中…' : existing ? '更新评分' : '提交评分'}
+          </button>
+        </div>
+      </div>
+    `
+    }
+  `;
+
+  attachSessionBarEvents(main, session);
+
+  if (readOnly) return;
+
+  main.querySelectorAll('.score-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dim = btn.dataset.dim;
+      const score = Number(btn.dataset.score);
+      state.draft.scores[dim] = score;
+      saveDraft();
+      renderRateView(main, session);
+    });
+  });
+
+  main.querySelectorAll('.tag-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tag = btn.dataset.tag;
+      const idx = state.draft.tags.indexOf(tag);
+      if (idx >= 0) state.draft.tags.splice(idx, 1);
+      else state.draft.tags.push(tag);
+      saveDraft();
+      btn.classList.toggle('active');
+    });
+  });
+
+  const updateFooterStatus = () => {
+    const sugChars = countMeaningfulChars(state.draft.suggestions);
+    const chars = countMeaningfulChars(state.draft.strengths) + sugChars;
+    const sugEl = main.querySelector('#sug-char-count');
+    if (sugEl) {
+      sugEl.textContent = String(sugChars);
+      sugEl.style.color = sugChars >= CONFIG.MIN_SUGGESTION_CHARS ? 'var(--success)' : 'var(--warning)';
+    }
+    const totalEl = main.querySelector('#total-char-count');
+    if (totalEl) totalEl.textContent = String(chars);
+    const bar = main.querySelector('.submit-status');
+    if (bar) {
+      bar.innerHTML = `维度：<strong>${selectedCount}/${DIMENSIONS.length}</strong> · 建议：<strong>${sugChars}/${CONFIG.MIN_SUGGESTION_CHARS}字</strong>${currentWeighted !== null ? ` · 预览总分：<strong>${currentWeighted.toFixed(2)}</strong>` : ''}`;
+    }
+  };
+
+  main.querySelector('#fb-strengths')?.addEventListener('input', (e) => {
+    state.draft.strengths = e.target.value;
+    saveDraft();
+    updateFooterStatus();
+  });
+  main.querySelector('#fb-suggestions')?.addEventListener('input', (e) => {
+    state.draft.suggestions = e.target.value;
+    saveDraft();
+    updateFooterStatus();
+  });
+
+  main.querySelector('#btn-clear-draft')?.addEventListener('click', () => {
+    clearDraft(session.id);
+    state.draft = {
+      sessionId: session.id,
+      scores: createEmptyScores(),
+      tags: [],
+      strengths: '',
+      suggestions: ''
+    };
+    renderRateView(main, session);
+    showToast('已清空当前表单草稿', 'info');
+  });
+
+  main.querySelector('#btn-submit-rating')?.addEventListener('click', async () => {
+    const check = validateRatingSubmission({
+      session,
+      userId: state.user?.id,
+      scores: state.draft.scores,
+      strengths: state.draft.strengths,
+      suggestions: state.draft.suggestions,
+      minFeedbackChars: CONFIG.MIN_FEEDBACK_CHARS,
+      minSuggestionChars: CONFIG.MIN_SUGGESTION_CHARS
+    });
+    if (!check.valid) {
+      showToast(check.errors[0], 'error', 6000);
+      return;
+    }
+
+    state.submitting = true;
+    const submitBtn = main.querySelector('#btn-submit-rating');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = '提交中…';
+    }
+
+    const payload = {
+      session_id: session.id,
+      user_id: state.user.id,
+      scores: { ...state.draft.scores },
+      tags: [...state.draft.tags],
+      strengths: state.draft.strengths.trim(),
+      suggestions: state.draft.suggestions.trim()
+    };
+
+    try {
+      if (state.mode === 'sandbox') {
+        const now = new Date().toISOString();
+        const existingIdx = state.ratings.findIndex(
+          (r) => String(r.session_id) === String(session.id) && String(r.user_id) === String(state.user.id)
+        );
+        if (existingIdx >= 0) {
+          state.ratings[existingIdx] = { ...state.ratings[existingIdx], ...payload, updated_at: now };
+        } else {
+          state.ratings.unshift({ id: genId(), ...payload, created_at: now, updated_at: now });
+          session.weights_locked = true;
+        }
+        persistSandboxState();
+      } else {
+        await db.upsertRating(payload);
+        await refreshSupabaseData();
+      }
+      clearDraft(session.id);
+      showToast(existing ? '评分已成功更新！' : '评分已提交，感谢认真反馈！', 'success');
+    } catch (err) {
+      // 提交失败时保留本地草稿！
+      saveDraft();
+      showToast(`提交失败（草稿已为你保留）：${err.message}`, 'error', 7000);
+    } finally {
+      state.submitting = false;
+      render();
+    }
+  });
+}
+
+function renderAnalyticsView(main, session) {
+  const sessionRatings = state.ratings.filter((r) => String(r.session_id) === String(session.id));
+  const stats = computeSessionStats(session, sessionRatings, {
+    profileRoleById: getProfileRoleMap()
+  });
+  const historical = computeHistoricalAverage(session.id, state.sessions, state.ratings);
+  const delta =
+    stats.overallAvg !== null && historical.avg !== null ? stats.overallAvg - historical.avg : null;
+
+  const canRevealToMember =
+    isLeader() ||
+    session.status === 'closed' ||
+    stats.n >= Number(session.min_reveal_count || CONFIG.DEFAULT_MIN_REVEAL_COUNT);
+
+  if (!isLeader()) {
+    main.innerHTML = `
+      ${renderSessionBar(session)}
+      <div class="card">
+        <h2 class="card-title">成员视角权限说明</h2>
+        <p class="card-subtitle" style="margin-top:6px;">
+          根据课题组隐私规则与 PostgreSQL RLS 策略，<strong>仅组长可查看全员实名评分明细</strong>。
+          您可点击上方「<strong>脱敏反馈单</strong>」查看已打乱并移除姓名/时间的公开反馈
+          （需满足 <code>count &gt;= ${esc(session.min_reveal_count)}</code> 或场次已截止）。
+        </p>
+        <div class="toolbar-row" style="margin-top:12px;">
+          <button type="button" class="btn btn-primary btn-sm" id="member-open-blind" ${canRevealToMember ? '' : 'disabled'}>
+            查看脱敏打乱反馈单
+          </button>
+          <span class="muted" style="font-size:12.5px;">您在本场已提交：${sessionRatings.length > 0 ? '是' : '否'}</span>
+        </div>
+      </div>
+    `;
+    attachSessionBarEvents(main, session);
+    main.querySelector('#member-open-blind')?.addEventListener('click', () => openBlindedFeedbackModal(session));
+    return;
+  }
+
+  // 组长视角：完整统计分析 + 实名核对表
+  const tagHtml = stats.tagCounts.length
+    ? stats.tagCounts
+        .map((t) => `<span class="badge badge-info">${esc(t.tag)} ×${t.count}</span>`)
+        .join(' ')
+    : '<span class="muted" style="font-size:13px;">暂无快捷标签</span>';
+
+  const realNameRows = sessionRatings
+    .map((r) => {
+      const score = computeWeightedScore(r.scores, stats.weights);
+      const role = getProfileRoleMap()[String(r.user_id)] || 'member';
+      return `
+        <tr>
+          <td>
+            <strong>${esc(getProfileName(r.user_id))}</strong>
+            <span class="role-pill ${role === 'leader' ? 'leader' : ''}" style="margin-left:4px;">${role === 'leader' ? '组长' : '成员'}</span>
+          </td>
+          <td style="font-family:var(--font-mono);font-weight:700;">${score.toFixed(2)}</td>
+          <td>${(r.tags || []).map((t) => `<span class="badge badge-closed" style="margin:0 3px 3px 0;">${esc(t)}</span>`).join('') || '—'}</td>
+          <td>${esc(r.strengths || '—')}</td>
+          <td>${esc(r.suggestions || '—')}</td>
+          <td class="muted" style="white-space:nowrap;">${esc(formatDateTime(r.updated_at))}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  main.innerHTML = `
+    ${renderSessionBar(session)}
+
+    ${stats.lowSampleWarning ? `<div class="alert alert-warn"><strong>低样本提示：</strong>${esc(stats.lowSampleWarning)}（当前已自动按 1 位小数呈现，防止过度解读精确度）。</div>` : ''}
+
+    <div class="grid-kpi" style="margin-bottom:16px;">
+      <div class="kpi-box">
+        <div class="kpi-label">加权均分（± σ）</div>
+        <div class="kpi-value">${stats.formattedAvg}</div>
+        <div class="kpi-note">标准差 σ = ${stats.formattedStd} · n = ${stats.n} 份</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">已交 / 应评（剔除主讲）</div>
+        <div class="kpi-value">${stats.n} / ${stats.expectedCount}</div>
+        <div class="kpi-note">成员 ${stats.submittedMemberCount} 份 · 组长 ${stats.submittedLeaderCount} 份</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">历史均分（不含本场）</div>
+        <div class="kpi-value">${historical.avg !== null ? historical.avg.toFixed(stats.decimals) : '—'}</div>
+        <div class="kpi-note">${historical.sessionCount > 0 ? `共 ${historical.sessionCount} 场${delta !== null ? ` · 较历史 ${delta >= 0 ? '+' : ''}${delta.toFixed(stats.decimals)}` : ''}` : '暂无其他历史场次'}</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">最需关注维度（加权）</div>
+        <div class="kpi-value" style="font-size:18px;">${stats.topAttention ? esc(stats.topAttention.shortLabel) : '—'}</div>
+        <div class="kpi-note">${stats.topAttention ? `影响值 ${stats.topAttention.weightedImpact.toFixed(2)} = (10−${stats.topAttention.avg.toFixed(1)})×${stats.topAttention.weight}%` : '暂无数据'}</div>
+      </div>
+    </div>
+
+    <div class="grid-2 equal" style="margin-bottom:16px;">
+      <div class="card">
+        <h3 class="card-title" style="margin-bottom:10px;">六维度均分雷达图</h3>
+        ${renderRadarChartSvg(stats.dimensionStats)}
+      </div>
+      <div class="card">
+        <h3 class="card-title" style="margin-bottom:10px;">加权总分分布</h3>
+        ${renderDistributionChartSvg(stats.distribution, stats.n)}
+        <div class="divider"></div>
+        <h4 style="margin:0 0 8px;font-size:13.5px;">高频标签汇总</h4>
+        <div>${tagHtml}</div>
+      </div>
+    </div>
+
+    <div class="grid-2 equal" style="margin-bottom:16px;">
+      <div class="card">
+        <h3 class="card-title" style="margin-bottom:6px;">分维度离散度（均分 ± σ）</h3>
+        <p class="card-subtitle" style="margin-bottom:10px;">圆点为均分，色带为 1 个标准差波动区间</p>
+        ${renderStdDevBarsHtml(stats.dimensionStats, stats.decimals)}
+      </div>
+      <div class="card">
+        <h3 class="card-title" style="margin-bottom:6px;">关注优先级排序</h3>
+        <p class="card-subtitle" style="margin-bottom:10px;">按 (10 − 均分) × (权重 / 100) 加权影响降序，避免仅看原始低分</p>
+        ${renderAttentionBarsHtml(stats.attentionPriorities)}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">组长专属实名核对表（仅 leader 可见）</h3>
+          <p class="card-subtitle">导出 CSV 自动添加 UTF-8 BOM 与公式注入中和前缀</p>
+        </div>
+        <div class="toolbar-row">
+          <button type="button" class="btn btn-sm" id="btn-export-leader-csv">导出实名 CSV</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-analytics-blind">导出脱敏反馈单</button>
+        </div>
+      </div>
+      ${
+        sessionRatings.length === 0
+          ? '<p class="empty-state">本场次暂未收到任何评分。</p>'
+          : `
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>评分人</th>
+                <th>加权总分</th>
+                <th>标签</th>
+                <th>做得好的地方</th>
+                <th>改进建议与追问</th>
+                <th>更新时间</th>
+              </tr>
+            </thead>
+            <tbody>${realNameRows}</tbody>
+          </table>
+        </div>
+      `
+      }
+    </div>
+  `;
+
+  attachSessionBarEvents(main, session);
+  main.querySelector('#btn-analytics-blind')?.addEventListener('click', () => openBlindedFeedbackModal(session));
+  main.querySelector('#btn-export-leader-csv')?.addEventListener('click', () => {
+    const headers = [
+      '评分人',
+      '角色',
+      '加权总分',
+      ...DIMENSIONS.map((d) => d.shortLabel),
+      '标签',
+      '做得好的地方',
+      '改进建议',
+      '更新时间'
+    ];
+    const rows = sessionRatings.map((r) => [
+      getProfileName(r.user_id),
+      (getProfileRoleMap()[String(r.user_id)] || 'member') === 'leader' ? '组长' : '成员',
+      computeWeightedScore(r.scores, stats.weights).toFixed(2),
+      ...DIMENSIONS.map((d) => r.scores[d.key]),
+      (r.tags || []).join(' / '),
+      r.strengths || '',
+      r.suggestions || '',
+      formatDateTime(r.updated_at)
+    ]);
+    downloadCsvFile(`leader-ratings-${session.id}.csv`, buildCsv(headers, rows));
+    recordAudit('EXPORT_LEADER_CSV', 'session', session.id, { count: rows.length });
+    showToast('已导出实名核对表 CSV', 'success');
+  });
+}
+
+function renderAdminView(main) {
+  const sessionsRows = state.sessions
+    .map((s) => {
+      const count = state.ratings.filter((r) => String(r.session_id) === String(s.id)).length;
+      const locked = Boolean(s.weights_locked || count > 0);
+      return `
+        <tr>
+          <td>
+            <strong>${esc(s.title)}</strong>
+            <div class="muted" style="font-size:12px;">主讲人：${esc(s.speaker_name)} · ${esc(formatDateTime(s.scheduled_at))}</div>
+          </td>
+          <td><span class="badge ${s.status === 'collecting' ? 'badge-collecting' : 'badge-closed'}">${s.status === 'collecting' ? '收分中' : '已截止'}</span></td>
+          <td>${count} 份 ${locked ? '<span class="badge badge-warn">权重锁定</span>' : ''}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-sm" data-edit-session="${esc(s.id)}">编辑</button>
+            <button type="button" class="btn btn-sm" data-toggle-status="${esc(s.id)}">${s.status === 'collecting' ? '截止收分' : '重开收分'}</button>
+            <button type="button" class="btn btn-sm btn-ghost" style="color:var(--danger);" data-del-session="${esc(s.id)}" ${state.sessions.length <= 1 ? 'disabled title="至少保留一场分享"' : ''}>删除</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const inviteRows = state.inviteCodes
+    .map(
+      (c) => `
+      <tr>
+        <td><code style="font-weight:700;">${esc(c.code)}</code></td>
+        <td>${c.role === 'leader' ? '组长' : '成员'}</td>
+        <td>${c.used_count} / ${c.max_uses}</td>
+        <td><span class="badge ${c.active ? 'badge-collecting' : 'badge-closed'}">${c.active ? '启用中' : '已停用'}</span></td>
+        <td>${esc(c.note || '—')}</td>
+        <td>
+          <button type="button" class="btn btn-sm" data-toggle-invite="${esc(c.code)}">${c.active ? '停用' : '启用'}</button>
+        </td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const auditRows = state.auditLogs
+    .slice(0, 20)
+    .map(
+      (a) => `
+      <tr>
+        <td class="muted" style="white-space:nowrap;">${esc(formatDateTime(a.created_at))}</td>
+        <td><code>${esc(a.action)}</code></td>
+        <td>${esc(a.target_type)}</td>
+        <td style="font-family:var(--font-mono);font-size:12px;">${esc(JSON.stringify(a.detail || {}))}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  main.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">场次管理</h2>
+          <p class="card-subtitle">已有评分的场次由 PostgreSQL 触发器自动锁定权重，严禁事后篡改权重</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-new-session">+ 新建场次</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>场次与主讲人</th><th>状态</th><th>评分与权重</th><th>操作</th></tr></thead>
+          <tbody>${sessionsRows || '<tr><td colspan="4" class="empty-state">暂无场次</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">封闭邀请码管理</h2>
+          <p class="card-subtitle">新成员注册必须携带有效邀请码；严禁任何将成员密码重置为弱密码的入口</p>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-new-invite">+ 生成邀请码</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>邀请码</th><th>角色</th><th>已用 / 上限</th><th>状态</th><th>备注</th><th>操作</th></tr></thead>
+          <tbody>${inviteRows || '<tr><td colspan="6" class="empty-state">暂无邀请码</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">数据备份、恢复与安全维护</h2>
+          <p class="card-subtitle">JSON 导出用于本地归档与沙盒恢复（不含 profiles / audit_logs）；云端完整备份与恢复请使用 Supabase Backups / SQL Editor</p>
+        </div>
+      </div>
+      <div class="toolbar-row">
+        <button type="button" class="btn btn-sm" id="btn-export-json">导出 JSON 备份</button>
+        <label class="btn btn-sm" style="margin:0;">
+          导入 JSON 备份（校验结构）
+          <input type="file" id="input-import-json" accept="application/json,.json" hidden />
+        </label>
+        ${
+          state.mode === 'sandbox'
+            ? `<button type="button" class="btn btn-sm btn-danger" id="btn-open-reset">重置本地沙盒（需输入 RESET）</button>`
+            : `<span class="badge badge-info">云端模式禁止一键清空数据库</span>`
+        }
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title" style="margin-bottom:10px;">审计日志（最近 20 条，组长只读）</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>时间</th><th>动作</th><th>对象</th><th>详情</th></tr></thead>
+          <tbody>${auditRows || '<tr><td colspan="4" class="empty-state">暂无审计记录</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  main.querySelector('#btn-new-session')?.addEventListener('click', () => openSessionEditorModal(null));
+  main.querySelectorAll('[data-edit-session]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const s = state.sessions.find((x) => String(x.id) === btn.dataset.editSession);
+      if (s) openSessionEditorModal(s);
+    });
+  });
+
+  main.querySelectorAll('[data-toggle-status]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const s = state.sessions.find((x) => String(x.id) === btn.dataset.toggleStatus);
+      if (!s) return;
+      const nextStatus = s.status === 'collecting' ? 'closed' : 'collecting';
+      try {
+        if (state.mode === 'sandbox') {
+          s.status = nextStatus;
+          persistSandboxState();
+        } else {
+          await db.updateSession(s.id, { status: nextStatus });
+          await refreshSupabaseData();
+        }
+        await recordAudit(nextStatus === 'closed' ? 'CLOSE_SESSION' : 'REOPEN_SESSION', 'session', s.id, { title: s.title });
+        render();
+        showToast(nextStatus === 'closed' ? '场次已截止收分' : '场次已重新开放收分', 'success');
+      } catch (err) {
+        showToast(err.message || '状态更新失败', 'error');
+      }
+    });
+  });
+
+  main.querySelectorAll('[data-del-session]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (state.sessions.length <= 1) return;
+      const s = state.sessions.find((x) => String(x.id) === btn.dataset.delSession);
+      if (!s) return;
+      if (!window.confirm(`确认删除场次「${s.title}」及其关联评分？此操作不可撤销。`)) return;
+      try {
+        if (state.mode === 'sandbox') {
+          state.sessions = state.sessions.filter((x) => String(x.id) !== String(s.id));
+          state.ratings = state.ratings.filter((r) => String(r.session_id) !== String(s.id));
+          state.activeSessionId = state.sessions[0]?.id || null;
+          persistSandboxState();
+        } else {
+          await db.deleteSession(s.id);
+          await refreshSupabaseData();
+        }
+        await recordAudit('DELETE_SESSION', 'session', s.id, { title: s.title });
+        render();
+        showToast('场次已删除', 'success');
+      } catch (err) {
+        showToast(err.message || '删除场次失败', 'error');
+      }
+    });
+  });
+
+  main.querySelector('#btn-new-invite')?.addEventListener('click', async () => {
+    const code = `LAB-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${new Date().getFullYear()}`;
+    try {
+      if (state.mode === 'sandbox') {
+        state.inviteCodes.unshift({
+          code,
+          role: 'member',
+          max_uses: 20,
+          used_count: 0,
+          expires_at: null,
+          active: true,
+          note: '组长手动生成',
+          created_at: new Date().toISOString()
+        });
+        persistSandboxState();
+      } else {
+        await db.createInviteCode({ code, role: 'member', max_uses: 20, active: true, note: '组长控制台生成' });
+        await refreshSupabaseData();
+      }
+      await recordAudit('CREATE_INVITE_CODE', 'invite_code', code, { role: 'member', max_uses: 20 });
+      render();
+      showToast(`已生成新邀请码：${code}`, 'success', 6000);
+    } catch (err) {
+      showToast(err.message || '生成邀请码失败', 'error');
+    }
+  });
+
+  main.querySelectorAll('[data-toggle-invite]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const code = btn.dataset.toggleInvite;
+      const item = state.inviteCodes.find((c) => c.code === code);
+      if (!item) return;
+      try {
+        if (state.mode === 'sandbox') {
+          item.active = !item.active;
+          persistSandboxState();
+        } else {
+          await db.updateInviteCode(code, { active: !item.active });
+          await refreshSupabaseData();
+        }
+        await recordAudit('TOGGLE_INVITE_CODE', 'invite_code', code, { active: !item.active });
+        render();
+        showToast(`邀请码 ${code} 已${item.active ? '启用' : '停用'}`, 'success');
+      } catch (err) {
+        showToast(err.message || '操作失败', 'error');
+      }
+    });
+  });
+
+  main.querySelector('#btn-export-json')?.addEventListener('click', () => {
+    const backup = {
+      schema_version: '2.0',
+      exported_at: new Date().toISOString(),
+      mode: state.mode,
+      sessions: state.sessions,
+      ratings: state.ratings,
+      invite_codes: state.inviteCodes
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `paper-review-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    recordAudit('EXPORT_JSON_BACKUP', 'system', 'all', { sessions: state.sessions.length, ratings: state.ratings.length });
+    showToast('已导出完整 JSON 备份', 'success');
+  });
+
+  main.querySelector('#input-import-json')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const check = validateBackupSchema(parsed);
+      if (!check.valid) {
+        throw new Error(check.error);
+      }
+      if (state.mode === 'sandbox') {
+        state.sessions = parsed.sessions;
+        state.ratings = parsed.ratings;
+        if (Array.isArray(parsed.invite_codes)) state.inviteCodes = parsed.invite_codes;
+        state.activeSessionId = state.sessions[0]?.id || null;
+        persistSandboxState();
+        render();
+        showToast(`已成功导入备份（${parsed.sessions.length} 场 / ${parsed.ratings.length} 条评分）`, 'success');
+      } else {
+        showToast('备份结构校验通过！为安全起见，云端生产库请通过 SQL Editor 或受控迁移脚本恢复。', 'info', 7000);
+      }
+    } catch (err) {
+      showToast(`备份导入失败：${err.message}`, 'error', 6500);
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  main.querySelector('#btn-open-reset')?.addEventListener('click', openSandboxResetModal);
+}
+
+// ============================================================================
+// 主渲染调度
+// ============================================================================
+
+function render() {
+  renderSetupBanner();
+  renderHeader();
+
+  const main = document.getElementById('main-content');
+  if (!main) return;
+
+  if (!state.user || !state.profile) {
+    renderAuthView(main);
+    return;
+  }
+
+  if (state.view === 'admin' && isLeader()) {
+    renderAdminView(main);
+    return;
+  }
+
+  const session = getActiveSession();
+  if (!session) {
+    main.innerHTML = `
+      <div class="card empty-state">
+        <p>当前还没有任何论文分享场次。</p>
+        ${isLeader() ? '<button type="button" class="btn btn-primary" id="empty-create-session">+ 创建第一场分享</button>' : '<p class="muted">请联系组长创建场次。</p>'}
+      </div>
+    `;
+    main.querySelector('#empty-create-session')?.addEventListener('click', () => openSessionEditorModal(null));
+    return;
+  }
+
+  if (state.view === 'analytics') {
+    renderAnalyticsView(main, session);
+  } else {
+    renderRateView(main, session);
+  }
+  syncLivePolling();
+}
+
+// ============================================================================
+// 启动流程
+// ============================================================================
+
+async function bootstrap() {
+  const recovery = parseRecoveryFromUrl();
+  if (isSupabaseConfigured()) {
+    state.mode = 'supabase';
+    if (recovery.errorDesc || recovery.errorCode) {
+      clearRecoveryUrl();
+      showToast(`邮件链接无效或已过期：${recovery.errorDesc || recovery.errorCode}`, 'error', 7000);
+    } else if (recovery.isRecovery && recovery.accessToken) {
+      state.recoveryToken = recovery.accessToken;
+      state.loading = false;
+      render();
+      openResetPasswordModal(recovery.accessToken);
+      return;
+    } else if (recovery.isRecovery && !recovery.accessToken) {
+      clearRecoveryUrl();
+      showToast('密码重置链接缺少有效令牌，请重新发送重置邮件', 'error', 7000);
+    }
+    try {
+      const saved = getStoredSession();
+      if (saved?.access_token) {
+        const user = await auth.getUser();
+        if (user?.id) {
+          state.user = user;
+          await refreshSupabaseData();
+        }
+      }
+    } catch (err) {
+      clearSession();
+      showToast(`自动恢复登录态失败，请重新登录：${err.message}`, 'warn', 5500);
+    }
+  } else {
+    state.mode = 'unconfigured';
+  }
+  state.loading = false;
+  render();
+}
+
+bootstrap();

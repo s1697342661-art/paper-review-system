@@ -1,0 +1,81 @@
+# 5 分钟保姆级上线部署指南（Supabase + GitHub + Vercel）
+
+> **提示**：`js/config.js` 已预填您的 Supabase 项目地址 `https://gkyzeasbtasilsqvfkyv.supabase.co`（公开 URL，非密钥）。您只需粘贴自己的 **`anon public key`** 并按以下步骤配置数据库与回调地址即可正式上线。
+
+---
+
+## 第 1 步：执行数据库脚本与 RLS 策略（约 1 分钟）
+
+1. 登录 [Supabase Dashboard](https://supabase.com/dashboard/project/gkyzeasbtasilsqvfkyv)。
+2. 左侧进入 **SQL Editor** → **New query**。
+3. 打开本项目的 `supabase/schema.sql`，**全选复制并完整粘贴**到编辑器，点击 **Run**。
+
+---
+
+## 第 2 步：在 SQL Editor 生成首个私密邀请码（安全默认，无公开默认码）
+
+本系统**不再预置任何公开默认邀请码**。请在 SQL Editor 运行以下 SQL（把引号里的内容换成只有你自己知道的随机邀请码）：
+
+```sql
+insert into public.invite_codes (code, role, max_uses, note, active)
+values ('把这里改成你的随机私密邀请码', 'member', 1, '首位组长注册用一次性邀请码', true);
+```
+
+---
+
+## 第 3 步：填写 `js/config.js` 中的 `SUPABASE_ANON_KEY`
+
+1. 在 Supabase 左侧点击 **Project Settings** → **API**。
+2. 复制 **`anon` `public`** 密钥（形如 `eyJ...`）。
+3. 粘贴到 `js/config.js` 的 `SUPABASE_ANON_KEY` 引号中：
+
+```js
+SUPABASE_URL: 'https://gkyzeasbtasilsqvfkyv.supabase.co',
+SUPABASE_ANON_KEY: '粘贴你的 anon public key',
+```
+
+> **⚠️ 安全红线**：绝对不要填写 `service_role` secret key！前端仅允许使用 `anon public key`。
+
+---
+
+## 第 4 步：推送 GitHub、部署 Vercel 并配置 Auth 回调 URL（必做）
+
+1. 将本项目推送到 GitHub，并在 [Vercel](https://vercel.com) 导入部署（**Framework Preset** 选 `Other`，无需 Build Command）。
+2. 部署完成后，记录你的正式网址（例如 `https://paper-review-system-pro.vercel.app`）。
+3. **配置密码找回回调地址（否则忘记密码邮件无法跳回设置新密码弹窗！）**：
+   - 进入 Supabase Dashboard → **Authentication** → **URL Configuration**
+   - **Site URL**：填入你的 Vercel 正式域名，例如 `https://paper-review-system-pro.vercel.app`
+   - **Redirect URLs**：添加以下两条：
+     - `https://paper-review-system-pro.vercel.app`
+     - `https://paper-review-system-pro.vercel.app/**`
+   - 点击 **Save** 保存。
+
+---
+
+## 第 5 步：注册并提权首位组长账号
+
+1. 打开你的 Vercel 正式域名，切换到 **「邀请码注册」**，使用第 2 步生成的私密邀请码完成注册。
+2. 回到 Supabase **SQL Editor** 执行提权语句：
+
+```sql
+update public.profiles
+set role = 'leader'
+where id = (
+  select id from auth.users where email = '你的组长邮箱@example.com'
+);
+```
+
+3. 刷新页面即可看到 **「组长」** 身份与 **「场次与治理」** 面板。随后即可在管理后台生成仅供课题组成员使用的邀请码并创建分享场次。
+
+---
+
+## 常见问题排查（FAQ）
+
+- **Q：忘记密码点开邮件链接后没弹出「设置新密码」弹窗？**
+  A：请检查 Supabase **Authentication → URL Configuration** 是否已将你的 Vercel 域名填入 `Site URL` 与 `Redirect URLs`。
+- **Q：创建场次时提示必须绑定主讲人账号？**
+  A：为彻底堵住“未绑定账号导致主讲人可自评”的漏洞，数据库与前端均强制要求 `speaker_user_id NOT NULL`。请先让主讲人完成邀请码注册后再绑定。
+- **Q：已有人提交评分后，能否修改权重、主讲人或应评名单？**
+  A：不能。PostgreSQL 触发器 `prevent_governance_change_after_ratings` 会在首份评分写入后自动锁定上述三项字段。
+- **Q：如何备份和恢复云端生产数据？**
+  A：管理面板的 JSON 导出仅用于本地归档与沙盒体验恢复（不含 `profiles` / `audit_logs` / `auth.users`）。云端完整备份与恢复请使用 Supabase Dashboard → Database Backups 或 SQL Editor。

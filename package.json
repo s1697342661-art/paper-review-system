@@ -1,0 +1,11 @@
+{
+  "name": "paper-review-system-pro",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "University research lab paper review & rating system (Vanilla ES Modules + Supabase RLS + Vercel)",
+  "scripts": {
+    "test": "node --test tests/stats.test.mjs",
+    "check": "node --check js/config.js && node --check js/supabase.js && node --check js/stats.js && node --check js/charts.js && node --check js/qr.js && node --check js/csv.js && node --check js/app.js"
+  }
+}

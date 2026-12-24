@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="description" content="高校课题组论文分享评分系统：邀请制实名认证、Supabase RLS 组长可见权限控制、脱敏打乱主讲人反馈单与统计分析。" />
+  <title>论文分享评分系统 · Paper Review Pro</title>
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳至主内容</a>
+
+  <div id="setup-banner" class="setup-banner hidden" role="region" aria-label="系统配置提示"></div>
+
+  <header id="app-header" class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">PR</div>
+        <div class="brand-text">
+          <strong class="brand-title">论文分享评分系统</strong>
+          <span class="brand-sub" id="mode-indicator">初始化中…</span>
+        </div>
+      </div>
+
+      <nav class="header-nav" aria-label="主导航" id="header-nav"></nav>
+
+      <div class="header-actions" id="header-actions"></div>
+    </div>
+  </header>
+
+  <main id="main-content" class="main-content" tabindex="-1">
+    <div class="boot-card" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <p>正在加载论文分享评分系统…</p>
+    </div>
+  </main>
+
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <p class="privacy-footnote">
+        隐私说明：本系统采用「对主讲人及其他成员匿名，对组长实名核对」模式；导出的主讲人反馈单会自动打乱顺序并移除姓名、时间与提交序号。
+      </p>
+      <p class="version-footnote">Paper Review System Pro · Vanilla ES Modules + Supabase RLS</p>
+    </div>
+  </footer>
+
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
+  <div id="modal-root" class="modal-root hidden" aria-hidden="true"></div>
+
+  <noscript>
+    <div class="noscript-banner">
+      本系统需要启用 JavaScript 才能运行，请在浏览器设置中开启后刷新页面。
+    </div>
+  </noscript>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
