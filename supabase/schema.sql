@@ -613,6 +613,30 @@ create index if not exists idx_ratings_user_id on public.ratings(user_id);
 create index if not exists idx_sessions_status on public.sessions(status);
 create index if not exists idx_audit_logs_created_at on public.audit_logs(created_at desc);
 
+
+-- =============================================================================
+-- 9.5 显式权限授权（防止新项目默认权限收紧导致 HTTP 403 / 42501 permission denied）
+--     注意：表级 GRANT 仅允许角色访问表对象，实际读写范围仍由上方 RLS 策略严格控制！
+-- =============================================================================
+grant usage on schema public to anon, authenticated;
+
+grant select, insert, update, delete on table public.profiles to authenticated;
+grant select, insert, update, delete on table public.invite_codes to authenticated;
+grant select, insert, update, delete on table public.sessions to authenticated;
+grant select, insert, update, delete on table public.ratings to authenticated;
+grant select, insert on table public.audit_logs to authenticated;
+
+grant usage, select on sequence public.audit_logs_id_seq to authenticated;
+
+revoke execute on function public.is_leader() from public, anon;
+grant execute on function public.is_leader() to authenticated;
+
+revoke execute on function public.current_user_role() from public, anon;
+grant execute on function public.current_user_role() to authenticated;
+
+revoke execute on function public.get_blinded_feedback(uuid) from public, anon;
+grant execute on function public.get_blinded_feedback(uuid) to authenticated;
+
 -- =============================================================================
 -- 10. 私有邀请码初始化（安全默认：不预置任何公开默认邀请码！）
 --     请在首次上线时，于 SQL Editor 中取消下面注释并替换为你的随机私密邀请码：
