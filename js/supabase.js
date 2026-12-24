@@ -48,8 +48,11 @@ function extractErrorMessage(body, status) {
   if (lower.includes('prevent_governance_change') || lower.includes('prevent_weight_change') || lower.includes('weights are locked')) {
     return '该场次已有评分记录，权重、主讲人与应评名单均已锁定不可修改';
   }
-  if (lower.includes('row-level security') || status === 403) {
-    return '权限不足或当前状态不允许此操作（RLS 已拦截）';
+  if (lower.includes('row-level security')) {
+    return `权限不足或当前状态不允许此操作（RLS 已拦截：${String(raw)}）`;
+  }
+  if (status === 403) {
+    return `权限不足（HTTP 403）：${String(raw)}`;
   }
   if (status === 401) {
     return '登录态已过期，请重新登录';
@@ -226,7 +229,7 @@ export async function refreshSession(refreshToken) {
 // ============================================================================
 
 export const auth = {
-  async signUp({ email, password, fullName, studentNo = '', inviteCode }) {
+  async signUp({ email, password, fullName, studentNo = '', inviteCode, redirectTo = '' }) {
     const cleanCode = String(inviteCode || '').trim().toUpperCase();
     const cleanName = String(fullName || '').trim();
     if (!cleanCode) {
@@ -236,7 +239,8 @@ export const auth = {
       throw new SupabaseError('请填写真实姓名（至少 2 个字符）', { code: 'NAME_REQUIRED' });
     }
 
-    const res = await request('/auth/v1/signup', {
+    const qs = redirectTo ? `?redirect_to=${encodeURIComponent(redirectTo)}` : '';
+    const res = await request(`/auth/v1/signup${qs}`, {
       method: 'POST',
       auth: false,
       body: {
