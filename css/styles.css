@@ -969,6 +969,24 @@ html, body {
   font-size: 12.5px;
   font-weight: 700;
 }
+.chart-list-fill {
+  display: flex;
+  flex-direction: column;
+}
+.chart-list-fill > .stddev-row:last-child,
+.chart-list-fill > .impact-row:last-child {
+  border-bottom: none;
+}
+@media (min-width: 820px) {
+  .chart-list-fill {
+    flex: 1;
+  }
+  .chart-list-fill > .stddev-row,
+  .chart-list-fill > .impact-row {
+    flex: 1;
+    min-height: 46px;
+  }
+}
 
 /* Tables */
 .table-wrap {
