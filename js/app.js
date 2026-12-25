@@ -31,7 +31,7 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=13';
+} from './charts.js';
 import { renderQrSvg } from './qr.js';
 import { buildCsv, downloadCsvFile } from './csv.js';
 
