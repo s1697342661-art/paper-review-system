@@ -31,9 +31,9 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=19';
+} from './charts.js?v=20';
 import { renderQrSvg } from './qr.js';
-import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=19';
+import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=20';
 
 // ============================================================================
 // 状态管理
