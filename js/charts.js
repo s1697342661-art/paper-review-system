@@ -21,10 +21,11 @@ function escapeXml(str) {
  * @returns {string}
  */
 export function renderRadarChartSvg(dimensionStats, options = {}) {
-  const size = 340;
-  const cx = size / 2;
-  const cy = size / 2;
-  const radius = 104;
+  const width = 400;
+  const height = 368;
+  const cx = width / 2;
+  const cy = height / 2 + 4;
+  const radius = 94;
   const levels = [2, 4, 6, 8, 10];
   const n = dimensionStats.length;
 
@@ -46,13 +47,16 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
   const axes = dimensionStats
     .map((d, i) => {
       const [x, y] = pointAt(i, 10);
-      const [lx, ly] = pointAt(i, 12.1);
+      const [lx, ly] = pointAt(i, 13.0);
+      const isTop = i === 0;
+      const isBottom = i === Math.floor(n / 2) && n % 2 === 0;
+      const adjY = isTop ? ly - 16 : isBottom ? ly + 4 : ly;
       const anchor = Math.abs(lx - cx) < 12 ? 'middle' : lx > cx ? 'start' : 'end';
       const valText = d.avg !== null ? d.avg.toFixed(1) : '—';
       return `
         <line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#cbd5e1" stroke-width="1" />
-        <text x="${lx.toFixed(1)}" y="${(ly - 4).toFixed(1)}" text-anchor="${anchor}" font-size="11.5" font-weight="600" fill="#1e293b">${escapeXml(d.shortLabel)}</text>
-        <text x="${lx.toFixed(1)}" y="${(ly + 11).toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="#64748b">${valText} · ${d.weight}%</text>
+        <text x="${lx.toFixed(1)}" y="${(adjY - 4).toFixed(1)}" text-anchor="${anchor}" font-size="11.5" font-weight="600" fill="#1e293b">${escapeXml(d.shortLabel)}</text>
+        <text x="${lx.toFixed(1)}" y="${(adjY + 11).toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="#64748b">${valText} · ${d.weight}%</text>
       `;
     })
     .join('');
@@ -61,7 +65,7 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
     .filter((l) => l === 4 || l === 8 || l === 10)
     .map((l) => {
       const [, y] = pointAt(0, l);
-      return `<text x="${cx + 4}" y="${(y + 3).toFixed(1)}" font-size="9" fill="#94a3b8">${l}</text>`;
+      return `<text x="${cx + 6}" y="${(y + 3).toFixed(1)}" font-size="8.5" fill="#94a3b8" opacity="0.85">${l}</text>`;
     })
     .join('');
 
@@ -99,7 +103,7 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
   }
 
   return `
-    <svg class="chart-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="六维度评分雷达图">
+    <svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="六维度评分雷达图">
       <title>六维度评分雷达图</title>
       ${gridPolygons}
       ${axes}

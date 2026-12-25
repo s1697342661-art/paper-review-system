@@ -66,7 +66,8 @@ const state = {
   qrModalSessionId: null,
   recoveryToken: null,
   editingSessionId: null,
-  justSubmittedSessionId: null
+  justSubmittedSessionId: null,
+  pendingDeepLinkSessionId: new URLSearchParams(window.location.search).get('session') || null
 };
 
 // ============================================================================
@@ -413,7 +414,36 @@ function exitSandboxMode() {
 // 审计日志辅助
 // ============================================================================
 
+function getDeepLinkSessionId() {
+  const raw =
+    state.pendingDeepLinkSessionId ||
+    new URLSearchParams(window.location.search).get('session') ||
+    null;
+  if (!raw) return null;
+  const matched = state.sessions.find((s) => String(s.id) === String(raw));
+  return matched ? matched.id : null;
+}
+
+function resolvePostLoginView(role) {
+  const deepLinkId = getDeepLinkSessionId();
+  if (deepLinkId) {
+    state.activeSessionId = deepLinkId;
+    state.pendingDeepLinkSessionId = null;
+    loadDraftForSession(getActiveSession());
+    return 'rate';
+  }
+  return 'home';
+}
+
+const _recentAuditKeys = new Map();
 async function recordAudit(action, targetType, targetId, detail = {}) {
+  const dedupKey = `${action}|${targetType}|${String(targetId || '')}`;
+  const nowMs = Date.now();
+  const lastMs = _recentAuditKeys.get(dedupKey) || 0;
+  if (nowMs - lastMs < 1500) {
+    return;
+  }
+  _recentAuditKeys.set(dedupKey, nowMs);
   if (state.mode === 'sandbox') {
     state.auditLogs.unshift({
       id: Date.now(),
@@ -750,7 +780,7 @@ function closeModal() {
 }
 
 // ============================================================================
-// 弹窗内容：部署指南、二维码投屏、脱敏反馈单、新建/编辑场次、重置确认
+// 弹窗内容：部署指南、二维码投屏、匿名反馈单、新建/编辑场次、重置确认
 // ============================================================================
 
 function openDeployGuideModal() {
@@ -856,7 +886,7 @@ async function openBlindedFeedbackModal(session) {
     try {
       rawEntries = await db.getBlindedFeedback(session.id);
     } catch (err) {
-      showToast(err.message || '获取脱敏反馈失败', 'error');
+      showToast(err.message || '获取匿名反馈失败', 'error');
       return;
     }
   } else {
@@ -879,7 +909,7 @@ async function openBlindedFeedbackModal(session) {
   };
 
   openModal({
-    title: `主讲人脱敏反馈单 · ${session.speaker_name}`,
+    title: `主讲人匿名反馈单 · ${session.speaker_name}`,
     wide: true,
     bodyHtml: `
       <div class="alert alert-info">
@@ -899,7 +929,7 @@ async function openBlindedFeedbackModal(session) {
         ${renderList(sheet.openQuestions, '暂无显式提问')}
       </div>
       <div class="toolbar-row no-print" style="justify-content:flex-end;">
-        <button type="button" class="btn btn-sm" id="export-blind-csv">导出脱敏反馈 CSV</button>
+        <button type="button" class="btn btn-sm" id="export-blind-csv">导出匿名反馈 CSV</button>
         <button type="button" class="btn btn-primary btn-sm" id="print-blind-btn">打印反馈单</button>
       </div>
     `,
@@ -912,7 +942,7 @@ async function openBlindedFeedbackModal(session) {
         );
         downloadCsvFile(`blinded-feedback-${session.id}.csv`, csv);
         recordAudit('EXPORT_BLINDED_CSV', 'session', session.id, { count: sheet.totalCount });
-        showToast('已导出脱敏打乱反馈单 CSV（含 BOM 与公式注入防护）', 'success');
+        showToast('已导出匿名打乱反馈单 CSV（含 BOM 与公式注入防护）', 'success');
       });
     }
   });
@@ -1099,6 +1129,11 @@ function openSessionEditorModal(existingSession = null) {
           }
         }
 
+        const seSubmitBtn = form.querySelector('button[type="submit"]');
+        if (seSubmitBtn) {
+          if (seSubmitBtn.disabled) return;
+          seSubmitBtn.disabled = true;
+        }
         try {
           let targetSessionId = isEdit ? existingSession.id : null;
           if (state.mode === 'sandbox') {
@@ -1166,6 +1201,8 @@ function openSessionEditorModal(existingSession = null) {
           showToast(isEdit ? '场次已更新' : '新场次已创建', 'success');
         } catch (err) {
           showToast(err.message || '保存场次失败', 'error');
+        } finally {
+          if (seSubmitBtn) seSubmitBtn.disabled = false;
         }
       });
     }
@@ -1357,7 +1394,7 @@ function renderAuthView(main) {
   const portal = state.authTab === 'leader-login' ? 'leader' : 'member';
   const roleSummary =
     portal === 'leader'
-      ? '可建场次、查看实名统计与提交进度、导出脱敏反馈单、管理邀请码与成员角色。'
+      ? '可建场次、查看实名统计与提交进度、导出匿名反馈单、管理邀请码与成员角色。'
       : '仅可对非本人主讲的场次评分与提建议，无法查看他人评分或姓名。';
 
   main.innerHTML = `
@@ -1486,14 +1523,21 @@ function renderAuthView(main) {
           return;
         }
 
+        const nextView = resolvePostLoginView(actualRole);
         if (portal === 'member' && actualRole === 'leader') {
-          state.view = 'analytics';
+          state.view = nextView;
           render();
-          showToast('已识别为组长账号，已进入管理视图', 'info', 5000);
+          showToast(
+            nextView === 'rate'
+              ? '已识别为组长账号，已直接进入该场次评分页'
+              : '已识别为组长账号，已进入主页',
+            'info',
+            5000
+          );
           return;
         }
 
-        state.view = actualRole === 'leader' ? 'analytics' : 'rate';
+        state.view = nextView;
         render();
         showToast('登录成功', 'success');
       } catch (err) {
@@ -1565,7 +1609,7 @@ function renderAuthView(main) {
           state.user = userObj;
           const ok = await refreshSupabaseData({ silent: true });
           if (ok) {
-            state.view = state.profile?.role === 'leader' ? 'analytics' : 'rate';
+            state.view = resolvePostLoginView(state.profile?.role);
             render();
             showToast('注册成功并已自动登录', 'success');
           } else {
@@ -1644,7 +1688,7 @@ function renderSessionBar(session) {
       <div class="session-controls">
         ${getPapersForSession(session?.id).length > 0 ? `<button type="button" class="btn btn-sm btn-primary" id="btn-open-session-pdf">查看本场论文 PDF</button>` : ''}
         <button type="button" class="btn btn-sm" id="btn-open-qr">扫码投屏</button>
-        <button type="button" class="btn btn-sm" id="btn-open-blind">脱敏反馈单</button>
+        <button type="button" class="btn btn-sm" id="btn-open-blind">匿名反馈单</button>
       </div>
     </div>
   `;
@@ -1820,7 +1864,7 @@ function renderHomeView(main) {
           <h2 class="card-title">论文分享主页</h2>
           <p class="card-subtitle">共 ${state.sessions.length} 场分享 · 点击任意场次即可评分、查看已提交记录或下载对应论文 PDF</p>
         </div>
-        ${isLeader() ? '<button type="button" class="btn btn-primary btn-sm" id="home-create-session">+ 新建场次</button>' : ''}
+
       </div>
       <div class="paper-list">
         ${cards || '<p class="empty-state">当前还没有任何论文分享场次。</p>'}
@@ -1828,7 +1872,6 @@ function renderHomeView(main) {
     </div>
   `;
 
-  main.querySelector('#home-create-session')?.addEventListener('click', () => openSessionEditorModal(null));
   main.querySelectorAll('[data-home-open-session]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activeSessionId = btn.dataset.homeOpenSession;
@@ -2211,12 +2254,12 @@ function renderAnalyticsView(main, session) {
         <h2 class="card-title">成员视角权限说明</h2>
         <p class="card-subtitle" style="margin-top:6px;">
           根据课题组隐私规则与 PostgreSQL RLS 策略，<strong>仅组长可查看全员实名评分明细</strong>。
-          您可点击上方「<strong>脱敏反馈单</strong>」查看已打乱并移除姓名/时间的公开反馈
+          您可点击上方「<strong>匿名反馈单</strong>」查看已打乱并移除姓名/时间的公开反馈
           （需满足 <code>count &gt;= ${esc(session.min_reveal_count)}</code> 或场次已截止）。
         </p>
         <div class="toolbar-row" style="margin-top:12px;">
           <button type="button" class="btn btn-primary btn-sm" id="member-open-blind" ${canRevealToMember ? '' : 'disabled'}>
-            查看脱敏打乱反馈单
+            查看匿名打乱反馈单
           </button>
           <span class="muted" style="font-size:12.5px;">您在本场已提交：${sessionRatings.length > 0 ? '是' : '否'}</span>
         </div>
@@ -2317,7 +2360,7 @@ function renderAnalyticsView(main, session) {
         </div>
         <div class="toolbar-row">
           <button type="button" class="btn btn-sm" id="btn-export-leader-csv">导出实名 CSV</button>
-          <button type="button" class="btn btn-sm btn-primary" id="btn-analytics-blind">导出脱敏反馈单</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-analytics-blind">导出匿名反馈单</button>
         </div>
       </div>
       ${
@@ -2507,6 +2550,108 @@ function openCreateInviteModal() {
   });
 }
 
+const AUDIT_ACTION_LABELS = Object.freeze({
+  CREATE_INVITE_CODE: '生成邀请码',
+  TOGGLE_INVITE_CODE: '切换邀请码状态',
+  DISABLE_INVITE_CODE: '停用邀请码',
+  ENABLE_INVITE_CODE: '启用邀请码',
+  CREATE_SESSION: '新建场次',
+  UPDATE_SESSION: '修改场次',
+  DELETE_SESSION: '删除场次',
+  CLOSE_SESSION: '截止收分',
+  REOPEN_SESSION: '重新开放收分',
+  EXPORT_LEADER_CSV: '导出实名表格',
+  EXPORT_BLINDED_CSV: '导出匿名反馈单',
+  EXPORT_ANONYMOUS_CSV: '导出匿名反馈单',
+  EXPORT_JSON_BACKUP: '导出备份数据',
+  CHANGE_USER_ROLE: '调整角色',
+  ROLE_CHANGED: '调整角色',
+  UPDATE_ROLE: '调整角色',
+  MEMBER_REMOVED: '移出成员',
+  member_removed: '移出成员',
+  MEMBER_RESTORED: '恢复成员',
+  member_restored: '恢复成员',
+  UPLOAD_PAPER: '上传论文',
+  DELETE_PAPER: '删除论文',
+  SANDBOX_INIT: '初始化演示环境'
+});
+
+const AUDIT_TARGET_LABELS = Object.freeze({
+  session: '场次',
+  invite_code: '邀请码',
+  profile: '成员',
+  paper: '论文',
+  rating: '评分',
+  system: '系统'
+});
+
+const AUDIT_ENUM_LABELS = Object.freeze({
+  collecting: '收分中',
+  closed: '已截止',
+  leader: '组长',
+  member: '组员',
+  active: '启用',
+  removed: '已移出'
+});
+
+function formatAuditAction(action, detail = {}) {
+  const key = String(action || '');
+  if (key === 'TOGGLE_INVITE_CODE' && typeof detail?.active === 'boolean') {
+    return detail.active ? '启用邀请码' : '停用邀请码';
+  }
+  return AUDIT_ACTION_LABELS[key] || '系统操作';
+}
+
+function formatAuditTarget(targetType) {
+  const key = String(targetType || '');
+  return AUDIT_TARGET_LABELS[key] || '记录';
+}
+
+function formatAuditDetail(action, detail) {
+  if (!detail || typeof detail !== 'object') return '—';
+  const parts = [];
+  if (detail.title) {
+    const statusText = detail.status ? `（${AUDIT_ENUM_LABELS[detail.status] || detail.status}）` : '';
+    parts.push(`场次：${detail.title}${statusText}`);
+  }
+  if (detail.full_name) {
+    parts.push(`成员：${detail.full_name}`);
+  }
+  if (detail.from && detail.to) {
+    parts.push(`${AUDIT_ENUM_LABELS[detail.from] || detail.from} → ${AUDIT_ENUM_LABELS[detail.to] || detail.to}`);
+  }
+  if (detail.role) {
+    parts.push(`角色：${AUDIT_ENUM_LABELS[detail.role] || detail.role}`);
+  }
+  if (detail.max_uses !== undefined && detail.max_uses !== null) {
+    parts.push(`上限 ${detail.max_uses} 次`);
+  }
+  if (typeof detail.active === 'boolean') {
+    parts.push(detail.active ? '状态：已启用' : '状态：已停用');
+  }
+  if (detail.count !== undefined && detail.count !== null) {
+    parts.push(`共 ${detail.count} 份记录`);
+  }
+  if (detail.sessions !== undefined || detail.ratings !== undefined) {
+    const s = detail.sessions ?? 0;
+    const r = detail.ratings ?? 0;
+    parts.push(`${s} 场分享 · ${r} 份评分`);
+  }
+  if (detail.note) {
+    parts.push(`备注：${detail.note}`);
+  }
+  if (parts.length > 0) return parts.join(' · ');
+
+  // 通用兜底：避免直接暴露 JSON 花括号与英文引号
+  const fallback = Object.entries(detail)
+    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .map(([k, v]) => {
+      const val = AUDIT_ENUM_LABELS[v] || String(v);
+      return `${k}：${val}`;
+    });
+  return fallback.length > 0 ? fallback.join(' · ') : '—';
+}
+
 function renderAdminView(main) {
   const sessionsRows = state.sessions
     .map((s) => {
@@ -2594,9 +2739,9 @@ function renderAdminView(main) {
       (a) => `
       <tr>
         <td class="muted" style="white-space:nowrap;">${esc(formatDateTime(a.created_at))}</td>
-        <td><code>${esc(a.action)}</code></td>
-        <td>${esc(a.target_type)}</td>
-        <td style="font-family:var(--font-mono);font-size:12px;">${esc(JSON.stringify(a.detail || {}))}</td>
+        <td style="white-space:nowrap;"><strong>${esc(formatAuditAction(a.action, a.detail))}</strong></td>
+        <td style="white-space:nowrap;">${esc(formatAuditTarget(a.target_type))}</td>
+        <td style="font-size:13px;color:var(--text-secondary);">${esc(formatAuditDetail(a.action, a.detail))}</td>
       </tr>
     `
     )
@@ -2653,20 +2798,20 @@ function renderAdminView(main) {
     <div class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">数据备份、恢复与安全维护</h2>
-          <p class="card-subtitle">JSON 导出用于本地归档与沙盒恢复（不含 profiles / audit_logs）；云端完整备份与恢复请使用 Supabase Backups / SQL Editor</p>
+          <h2 class="card-title">数据安全备份（平时无需操作）</h2>
+          <p class="card-subtitle">低频保险功能：仅在学期末存档、换届交接或修改系统前留底（不含账号与操作记录）。要看评分表格，请去「统计与实名总览」导出表格（CSV）。</p>
         </div>
       </div>
       <div class="toolbar-row">
-        <button type="button" class="btn btn-sm" id="btn-export-json">导出 JSON 备份</button>
+        <button type="button" class="btn btn-sm" id="btn-export-json">下载数据存档</button>
         <label class="btn btn-sm" style="margin:0;">
-          导入 JSON 备份（校验结构）
+          恢复存档（测试用）
           <input type="file" id="input-import-json" accept="application/json,.json" hidden />
         </label>
         ${
           state.mode === 'sandbox'
-            ? `<button type="button" class="btn btn-sm btn-danger" id="btn-open-reset">重置本地沙盒（需输入 RESET）</button>`
-            : `<span class="badge badge-info">云端模式禁止一键清空数据库</span>`
+            ? `<button type="button" class="btn btn-sm btn-danger" id="btn-open-reset">清空演示数据（需输入 RESET）</button>`
+            : `<span class="badge badge-info">已关闭一键清空（防误删）</span>`
         }
       </div>
     </div>
@@ -2819,7 +2964,7 @@ function renderAdminView(main) {
                 await db.updateUserStatus(target.id, 'removed');
                 await refreshSupabaseData();
               }
-              await recordAudit('member_removed', 'profile', target.id, { full_name: target.full_name });
+              await recordAudit('MEMBER_REMOVED', 'profile', target.id, { full_name: target.full_name });
               closeModal();
               render();
               showToast(`已将「${target.full_name}」移出小组`, 'success');
@@ -2848,7 +2993,7 @@ function renderAdminView(main) {
           await db.updateUserStatus(target.id, 'active');
           await refreshSupabaseData();
         }
-        await recordAudit('member_restored', 'profile', target.id, { full_name: target.full_name });
+        await recordAudit('MEMBER_RESTORED', 'profile', target.id, { full_name: target.full_name });
         render();
         showToast(`已恢复成员「${target.full_name}」`, 'success');
       } catch (err) {
@@ -2916,7 +3061,7 @@ function renderAdminView(main) {
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     recordAudit('EXPORT_JSON_BACKUP', 'system', 'all', { sessions: state.sessions.length, ratings: state.ratings.length });
-    showToast('已导出完整 JSON 备份', 'success');
+    showToast('数据存档已下载', 'success');
   });
 
   main.querySelector('#input-import-json')?.addEventListener('change', async (e) => {
@@ -2936,12 +3081,12 @@ function renderAdminView(main) {
         state.activeSessionId = state.sessions[0]?.id || null;
         persistSandboxState();
         render();
-        showToast(`已成功导入备份（${parsed.sessions.length} 场 / ${parsed.ratings.length} 条评分）`, 'success');
+        showToast(`已恢复数据存档（${parsed.sessions.length} 场 / ${parsed.ratings.length} 条评分）`, 'success');
       } else {
-        showToast('备份结构校验通过！为安全起见，云端生产库请通过 SQL Editor 或受控迁移脚本恢复。', 'info', 7000);
+        showToast('存档检查通过！为防止误覆盖线上数据，正式环境不会自动写入，如需恢复请联系管理员处理。', 'info', 7000);
       }
-    } catch (err) {
-      showToast(`备份导入失败：${err.message}`, 'error', 6500);
+    } catch {
+      showToast('存档格式不正确，未执行导入', 'error', 6500);
     } finally {
       e.target.value = '';
     }
@@ -3345,7 +3490,10 @@ async function bootstrap() {
         const user = await auth.getUser();
         if (user?.id) {
           state.user = user;
-          await refreshSupabaseData();
+          const ok = await refreshSupabaseData();
+          if (ok) {
+            state.view = resolvePostLoginView(state.profile?.role);
+          }
         }
       }
     } catch (err) {
