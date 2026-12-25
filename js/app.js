@@ -31,7 +31,7 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=15';
+} from './charts.js?v=16';
 import { renderQrSvg } from './qr.js';
 import { buildCsv, downloadCsvFile } from './csv.js';
 
@@ -1811,11 +1811,11 @@ function openMySubmissionModal(session, existing) {
         </div>
         <div class="field" style="margin-bottom:10px;">
           <label>做得好的地方 / 亮点</label>
-          <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;min-height:38px;">${esc(existing.strengths || '（未填写）')}</div>
+          <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:38px;">${esc(existing.strengths || '（未填写）')}</div>
         </div>
         <div class="field" style="margin-bottom:14px;">
           <label>建议或疑问</label>
-          <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;min-height:38px;">${esc(existing.suggestions || '（未填写）')}</div>
+          <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:38px;">${esc(existing.suggestions || '（未填写）')}</div>
         </div>
         <div style="display:flex;justify-content:flex-end;">
           <button type="button" class="btn btn-primary btn-sm" id="close-my-submission">关闭</button>
@@ -2095,7 +2095,7 @@ function renderSubmissionSuccessView(main, session, existing) {
           <button type="button" class="btn btn-primary btn-block" id="btn-view-my-submission">查看我填的结果</button>
           <button type="button" class="btn btn-block" id="btn-edit-my-submission" ${closed ? 'disabled' : ''}>重新填写</button>
           ${closed ? '<p class="submission-closed-note">该场次已截止，无法重新填写</p>' : ''}
-          <button type="button" class="btn btn-dark-outline btn-block" id="btn-back-home">回到主页</button>
+          <button type="button" class="btn btn-secondary btn-block" id="btn-back-home">回到主页</button>
         </div>
       </div>
     </div>
@@ -2443,21 +2443,41 @@ function renderAnalyticsView(main, session) {
         .join(' ')
     : '<span class="muted" style="font-size:13px;">暂无快捷标签</span>';
 
+  const shortDimMap = {
+    topic_value: '选题',
+    method_depth: '方法',
+    logic_clarity: '逻辑',
+    slides_visual: 'PPT',
+    qa_performance: '问答',
+    critical_thinking: '批判'
+  };
   const realNameRows = sessionRatings
     .map((r) => {
       const score = computeWeightedScore(r.scores, stats.weights);
       const role = getProfileRoleMap()[String(r.user_id)] || 'member';
+      const subScoresHtml = DIMENSIONS.map((d) => {
+        const val = r.scores?.[d.key];
+        const shortName = shortDimMap[d.key] || d.shortLabel.slice(0, 2);
+        return `<span class="subscore-pill">${esc(shortName)} <strong>${Number.isFinite(Number(val)) ? esc(val) : '—'}</strong></span>`;
+      }).join('');
+      const tagsHtml = (r.tags || []).length
+        ? `<div class="tag-wrap-cell">${(r.tags || []).map((t) => `<span class="badge badge-closed">${esc(t)}</span>`).join('')}</div>`
+        : '—';
       return `
         <tr>
-          <td>
+          <td style="white-space:nowrap;vertical-align:top;">
             <strong>${esc(getProfileName(r.user_id))}</strong>
             <span class="role-pill ${role === 'leader' ? 'leader' : ''}" style="margin-left:4px;">${role === 'leader' ? '组长' : '成员'}</span>
           </td>
-          <td style="font-family:var(--font-mono);font-weight:700;">${score.toFixed(2)}</td>
-          <td>${(r.tags || []).map((t) => `<span class="badge badge-closed" style="margin:0 3px 3px 0;">${esc(t)}</span>`).join('') || '—'}</td>
-          <td>${esc(r.strengths || '—')}</td>
-          <td>${esc(r.suggestions || '—')}</td>
-          <td class="muted" style="white-space:nowrap;">${esc(formatDateTime(r.updated_at))}</td>
+          <td style="font-family:var(--font-mono);font-weight:700;vertical-align:top;">${score.toFixed(2)}</td>
+          <td style="vertical-align:top;"><div class="subscore-grid">${subScoresHtml}</div></td>
+          <td style="vertical-align:top;">${tagsHtml}</td>
+          <td class="text-wrap-cell">${esc(r.strengths || '—')}</td>
+          <td class="text-wrap-cell">${esc(r.suggestions || '—')}</td>
+          <td class="muted" style="white-space:nowrap;vertical-align:top;">${esc(formatDateTime(r.updated_at))}</td>
+          <td style="white-space:nowrap;vertical-align:top;">
+            <button type="button" class="btn btn-sm" data-view-rating-detail="${esc(r.user_id)}">查看详情</button>
+          </td>
         </tr>
       `;
     })
@@ -2512,8 +2532,8 @@ function renderAnalyticsView(main, session) {
         ${renderStdDevBarsHtml(stats.dimensionStats, stats.decimals)}
       </div>
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:6px;">关注优先级排序</h3>
-        <p class="card-subtitle" style="margin-bottom:10px;">按 (10 − 均分) × (权重 / 100) 加权影响降序，避免仅看原始低分</p>
+        <h3 class="card-title" style="margin-bottom:6px;">优先改进维度排序</h3>
+        <p class="card-subtitle" style="margin-bottom:10px;">结合「扣分 × 权重」排序：越靠前说明越拉低总分、越值得优先讲透</p>
         ${renderAttentionBarsHtml(stats.attentionPriorities)}
       </div>
     </div>
@@ -2522,7 +2542,7 @@ function renderAnalyticsView(main, session) {
       <div class="card-header">
         <div>
           <h3 class="card-title">组长专属实名核对表（仅 leader 可见）</h3>
-          <p class="card-subtitle">导出 CSV 自动添加 UTF-8 BOM 与公式注入中和前缀</p>
+          <p class="card-subtitle">导出表格可用 Excel / WPS 直接打开；可查看每位成员的 6 项分项小分与完整评语</p>
         </div>
         <div class="toolbar-row">
           <button type="button" class="btn btn-sm" id="btn-export-leader-csv">导出实名 CSV</button>
@@ -2539,10 +2559,12 @@ function renderAnalyticsView(main, session) {
               <tr>
                 <th>评分人</th>
                 <th>加权总分</th>
+                <th>分项小分</th>
                 <th>标签</th>
                 <th>做得好的地方</th>
                 <th>改进建议与追问</th>
                 <th>更新时间</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>${realNameRows}</tbody>
@@ -2554,6 +2576,60 @@ function renderAnalyticsView(main, session) {
   `;
 
   attachSessionBarEvents(main, session);
+  main.querySelectorAll('[data-view-rating-detail]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rating = sessionRatings.find((r) => String(r.user_id) === btn.dataset.viewRatingDetail);
+      if (!rating) return;
+      const rRole = getProfileRoleMap()[String(rating.user_id)] || 'member';
+      const rTotal = computeWeightedScore(rating.scores, stats.weights);
+      const rScoresHtml = DIMENSIONS.map((d) => {
+        const val = rating.scores?.[d.key];
+        return `
+          <div class="summary-score-item">
+            <span>${esc(d.label)} <span class="muted" style="font-size:12px;">(${esc(stats.weights[d.key] ?? d.defaultWeight)}%)</span></span>
+            <strong>${Number.isFinite(Number(val)) ? `${esc(val)} 分` : '—'}</strong>
+          </div>
+        `;
+      }).join('');
+      const rTagsHtml = Array.isArray(rating.tags) && rating.tags.length > 0
+        ? rating.tags.map((t) => `<span class="tag-chip active" style="cursor:default;">${esc(t)}</span>`).join('')
+        : '<span class="muted">未选择标签</span>';
+      openModal({
+        title: `评分详情 · ${getProfileName(rating.user_id)}（${rRole === 'leader' ? '组长' : '成员'}）`,
+        wide: true,
+        bodyHtml: `
+          <div style="text-align:left;">
+            <p class="muted" style="margin:0 0 12px;font-size:13px;">
+              ${esc(session.title)} · 主讲人：${esc(session.speaker_name)} · 更新时间：${esc(formatDateTime(rating.updated_at || rating.created_at))}
+            </p>
+            <div class="summary-total-banner">
+              <span>加权总分</span>
+              <span>${rTotal.toFixed(2)} / 10.00</span>
+            </div>
+            <div class="summary-score-grid">${rScoresHtml}</div>
+            <div style="margin-bottom:12px;">
+              <div style="font-size:13px;font-weight:600;margin-bottom:6px;">快捷标签</div>
+              <div class="tag-list">${rTagsHtml}</div>
+            </div>
+            <div class="field" style="margin-bottom:10px;">
+              <label>做得好的地方 / 亮点</label>
+              <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:38px;">${esc(rating.strengths || '（未填写）')}</div>
+            </div>
+            <div class="field" style="margin-bottom:14px;">
+              <label>改进建议与追问</label>
+              <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:38px;">${esc(rating.suggestions || '（未填写）')}</div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="button" class="btn btn-primary btn-sm" id="close-rating-detail">关闭</button>
+            </div>
+          </div>
+        `,
+        onMount(dialog) {
+          dialog.querySelector('#close-rating-detail')?.addEventListener('click', closeModal);
+        }
+      });
+    });
+  });
   main.querySelector('#btn-analytics-blind')?.addEventListener('click', () => openBlindedFeedbackModal(session));
   main.querySelector('#btn-export-leader-csv')?.addEventListener('click', () => {
     const headers = [
@@ -2876,16 +2952,20 @@ function renderAdminView(main) {
 
   const auditRows = state.auditLogs
     .slice(0, 20)
-    .map(
-      (a) => `
+    .map((a) => {
+      const actor = a.actor_id ? state.profiles.find((p) => String(p.id) === String(a.actor_id)) : null;
+      const actorHtml = actor
+        ? `<strong>${esc(actor.full_name)}</strong> <span class="role-pill ${actor.role === 'leader' ? 'leader' : ''}" style="margin-left:4px;">${actor.role === 'leader' ? '组长' : '成员'}</span>`
+        : `<span class="muted">${a.actor_id ? '—' : '系统'}</span>`;
+      return `
       <tr>
         <td class="muted" style="white-space:nowrap;">${esc(formatDateTime(a.created_at))}</td>
+        <td style="white-space:nowrap;">${actorHtml}</td>
         <td style="white-space:nowrap;"><strong>${esc(formatAuditAction(a.action, a.detail))}</strong></td>
-        <td style="white-space:nowrap;">${esc(formatAuditTarget(a.target_type))}</td>
-        <td style="font-size:13px;color:var(--text-secondary);">${esc(formatAuditDetail(a.action, a.detail))}</td>
+        <td class="text-wrap-cell" style="font-size:13px;color:var(--text-secondary);max-width:420px;">${esc(formatAuditDetail(a.action, a.detail))}</td>
       </tr>
-    `
-    )
+    `;
+    })
     .join('');
 
   main.innerHTML = `
@@ -2945,7 +3025,7 @@ function renderAdminView(main) {
       <h2 class="card-title" style="margin-bottom:10px;">审计日志（最近 20 条，组长只读）</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>时间</th><th>动作</th><th>对象</th><th>详情</th></tr></thead>
+          <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>详情</th></tr></thead>
           <tbody>${auditRows || `<tr><td colspan="4" class="empty-state">${state.adminDataLoading ? '正在加载审计日志…' : '暂无审计记录'}</td></tr>`}</tbody>
         </table>
       </div>
