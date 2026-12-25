@@ -63,12 +63,12 @@ export const DIMENSIONS = Object.freeze([
     label: '现场问答表现',
     shortLabel: '现场问答',
     defaultWeight: 15,
-    description: '面对听众提问的反应、坦诚度与临场剖析能力。',
+    description: '面对听众提问的理解准确度与回应深度（坦诚态度可另选快捷标签「坦诚不硬编」）。',
     anchors: Object.freeze({
-      '1-3': '回避问题或答非所问，缺乏基本准备',
-      '4-6': '能回答表层问题，深入追问时易卡壳',
-      '7-8': '切题准确，不知道之处能坦诚记录而非硬编',
-      '9-10': '快速抓住提问核心，给出有据可依的扩展思考'
+      '1-3': '回避问题或答非所问，难以理解提问意图',
+      '4-6': '能回答表层问题，但面对深入追问时易卡壳',
+      '7-8': '切题准确，能答清核心追问并给出合理依据',
+      '9-10': '快速抓住提问本质，回应透彻并能有据扩展思考'
     })
   }),
   Object.freeze({
@@ -93,6 +93,7 @@ export const QUICK_TAGS = Object.freeze([
   '实验对比扎实',
   '节奏把控好',
   '批判性视角强',
+  '坦诚不硬编',
   '节奏偏快',
   '细节过多',
   'PPT字号偏小',
@@ -268,13 +269,26 @@ export function computeSessionStats(session, sessionRatings = [], options = {}) 
     if (expectedSet.has(uid)) submittedInExpectedCount += 1;
   }
 
+  const activeProfiles = Array.isArray(options.profiles) ? options.profiles : null;
+  const activeNonSpeakerIds = activeProfiles
+    ? new Set(
+        activeProfiles
+          .filter((p) => p && p.status !== 'removed' && (!speakerId || String(p.id) !== String(speakerId)))
+          .map((p) => String(p.id))
+      )
+    : null;
+
   const fallbackTarget = Number(session?.target_count ?? session?.targetCount ?? 0);
-  const expectedCount =
+  const rawExpectedCount =
     expectedSet.size > 0
       ? expectedSet.size
-      : fallbackTarget > 0
-        ? fallbackTarget
-        : Math.max(n, 0);
+      : activeNonSpeakerIds !== null
+        ? activeNonSpeakerIds.size
+        : fallbackTarget > 0
+          ? fallbackTarget
+          : 0;
+  // 安全不变量：分母永不小于已有效提交人数，杜绝 3 / 1 等异常比例
+  const expectedCount = Math.max(rawExpectedCount, n);
 
   const pendingCount =
     expectedSet.size > 0
