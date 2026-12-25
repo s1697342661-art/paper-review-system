@@ -21,11 +21,11 @@ function escapeXml(str) {
  * @returns {string}
  */
 export function renderRadarChartSvg(dimensionStats, options = {}) {
-  const width = 400;
-  const height = 368;
+  const width = 480;
+  const height = 390;
   const cx = width / 2;
-  const cy = height / 2 + 4;
-  const radius = 94;
+  const cy = height / 2 + 3;
+  const radius = 86;
   const levels = [2, 4, 6, 8, 10];
   const n = dimensionStats.length;
 
@@ -47,16 +47,18 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
   const axes = dimensionStats
     .map((d, i) => {
       const [x, y] = pointAt(i, 10);
-      const [lx, ly] = pointAt(i, 13.0);
       const isTop = i === 0;
       const isBottom = i === Math.floor(n / 2) && n % 2 === 0;
-      const adjY = isTop ? ly - 16 : isBottom ? ly + 4 : ly;
-      const anchor = Math.abs(lx - cx) < 12 ? 'middle' : lx > cx ? 'start' : 'end';
+      const isRight = x > cx + 8;
+      const isLeft = x < cx - 8;
+      const lx = isRight ? x + 26 : isLeft ? x - 26 : x;
+      const adjY = isTop ? y - 34 : isBottom ? y + 36 : y;
+      const anchor = isRight ? 'start' : isLeft ? 'end' : 'middle';
       const valText = d.avg !== null ? d.avg.toFixed(1) : '—';
       return `
         <line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#cbd5e1" stroke-width="1" />
         <text x="${lx.toFixed(1)}" y="${(adjY - 4).toFixed(1)}" text-anchor="${anchor}" font-size="11.5" font-weight="600" fill="#1e293b">${escapeXml(d.shortLabel)}</text>
-        <text x="${lx.toFixed(1)}" y="${(adjY + 11).toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="#64748b">${valText} · ${d.weight}%</text>
+        <text x="${lx.toFixed(1)}" y="${(adjY + 12).toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="#64748b">${valText} · ${d.weight}%</text>
       `;
     })
     .join('');
