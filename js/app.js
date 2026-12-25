@@ -31,9 +31,9 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=17';
+} from './charts.js?v=19';
 import { renderQrSvg } from './qr.js';
-import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=17';
+import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=19';
 
 // ============================================================================
 // 状态管理
@@ -1817,11 +1817,11 @@ function openMySubmissionModal(session, existing) {
         </div>
         <div class="field" style="margin-bottom:10px;">
           <label>做得好的地方 / 亮点</label>
-          <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:38px;">${esc(existing.strengths || '（未填写）')}</div>
+          <div class="modal-text-scroll-box">${esc(existing.strengths || '（未填写）')}</div>
         </div>
         <div class="field" style="margin-bottom:14px;">
           <label>建议或疑问</label>
-          <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:38px;">${esc(existing.suggestions || '（未填写）')}</div>
+          <div class="modal-text-scroll-box">${esc(existing.suggestions || '（未填写）')}</div>
         </div>
         <div style="display:flex;justify-content:flex-end;">
           <button type="button" class="btn btn-primary btn-sm" id="close-my-submission">关闭</button>
@@ -2467,7 +2467,7 @@ function renderAnalyticsView(main, session) {
         return `<span class="subscore-pill">${esc(shortName)} <strong>${Number.isFinite(Number(val)) ? esc(val) : '—'}</strong></span>`;
       }).join('');
       const tagsHtml = (r.tags || []).length
-        ? `<div class="tag-wrap-cell">${(r.tags || []).map((t) => `<span class="badge badge-closed">${esc(t)}</span>`).join('')}</div>`
+        ? `<div class="tag-scroll-box">${(r.tags || []).map((t) => `<span class="badge badge-closed">${esc(t)}</span>`).join('')}</div>`
         : '—';
       return `
         <tr>
@@ -2478,8 +2478,8 @@ function renderAnalyticsView(main, session) {
           <td style="font-family:var(--font-mono);font-weight:700;vertical-align:top;">${score.toFixed(2)}</td>
           <td style="vertical-align:top;"><div class="subscore-grid">${subScoresHtml}</div></td>
           <td style="vertical-align:top;">${tagsHtml}</td>
-          <td class="text-wrap-cell">${esc(r.strengths || '—')}</td>
-          <td class="text-wrap-cell">${esc(r.suggestions || '—')}</td>
+          <td style="vertical-align:top;"><div class="text-scroll-box">${esc(r.strengths || '—')}</div></td>
+          <td style="vertical-align:top;"><div class="text-scroll-box">${esc(r.suggestions || '—')}</div></td>
           <td class="muted" style="white-space:nowrap;vertical-align:top;">${esc(formatDateTime(r.updated_at))}</td>
           <td style="white-space:nowrap;vertical-align:top;">
             <button type="button" class="btn btn-sm" data-view-rating-detail="${esc(r.user_id)}">查看详情</button>
@@ -2535,12 +2535,12 @@ function renderAnalyticsView(main, session) {
       <div class="card">
         <h3 class="card-title" style="margin-bottom:6px;">分维度离散度（均分 ± σ）</h3>
         <p class="card-subtitle" style="margin-bottom:10px;">圆点为均分，色带为 1 个标准差波动区间</p>
-        ${renderStdDevBarsHtml(stats.dimensionStats, stats.decimals)}
+        <div class="chart-list-fill">${renderStdDevBarsHtml(stats.dimensionStats, stats.decimals)}</div>
       </div>
       <div class="card">
         <h3 class="card-title" style="margin-bottom:6px;">优先改进维度排序</h3>
         <p class="card-subtitle" style="margin-bottom:10px;">结合「扣分 × 权重」排序：越靠前说明越拉低总分、越值得优先讲透</p>
-        ${renderAttentionBarsHtml(stats.attentionPriorities)}
+        <div class="chart-list-fill">${renderAttentionBarsHtml(stats.attentionPriorities)}</div>
       </div>
     </div>
 
@@ -2619,11 +2619,11 @@ function renderAnalyticsView(main, session) {
             </div>
             <div class="field" style="margin-bottom:10px;">
               <label>做得好的地方 / 亮点</label>
-              <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:38px;">${esc(rating.strengths || '（未填写）')}</div>
+              <div class="modal-text-scroll-box">${esc(rating.strengths || '（未填写）')}</div>
             </div>
             <div class="field" style="margin-bottom:14px;">
               <label>改进建议与追问</label>
-              <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:38px;">${esc(rating.suggestions || '（未填写）')}</div>
+              <div class="modal-text-scroll-box">${esc(rating.suggestions || '（未填写）')}</div>
             </div>
             <div style="display:flex;justify-content:flex-end;">
               <button type="button" class="btn btn-primary btn-sm" id="close-rating-detail">关闭</button>
