@@ -269,13 +269,26 @@ export function computeSessionStats(session, sessionRatings = [], options = {}) 
     if (expectedSet.has(uid)) submittedInExpectedCount += 1;
   }
 
+  const activeProfiles = Array.isArray(options.profiles) ? options.profiles : null;
+  const activeNonSpeakerIds = activeProfiles
+    ? new Set(
+        activeProfiles
+          .filter((p) => p && p.status !== 'removed' && (!speakerId || String(p.id) !== String(speakerId)))
+          .map((p) => String(p.id))
+      )
+    : null;
+
   const fallbackTarget = Number(session?.target_count ?? session?.targetCount ?? 0);
-  const expectedCount =
+  const rawExpectedCount =
     expectedSet.size > 0
       ? expectedSet.size
-      : fallbackTarget > 0
-        ? fallbackTarget
-        : Math.max(n, 0);
+      : activeNonSpeakerIds !== null
+        ? activeNonSpeakerIds.size
+        : fallbackTarget > 0
+          ? fallbackTarget
+          : 0;
+  // 安全不变量：分母永不小于已有效提交人数，杜绝 3 / 1 等异常比例
+  const expectedCount = Math.max(rawExpectedCount, n);
 
   const pendingCount =
     expectedSet.size > 0

@@ -44,6 +44,18 @@ function extractErrorMessage(body, status) {
   if (lower.includes('invalid login credentials')) return '邮箱或密码不正确';
   if (lower.includes('email not confirmed')) return '邮箱尚未验证，请先前往收件箱点击确认链接';
   if (lower.includes('user already registered')) return '该邮箱已注册，请直接登录';
+  if (status === 429 || lower.includes('rate limit') || lower.includes('over_email_send_rate_limit')) {
+    return '邮件发送或请求过于频繁（HTTP 429，已达 Supabase 频率上限），请稍后重试';
+  }
+  if (lower.includes('database error saving new user')) {
+    return '邀请码校验未通过或账号创建失败：请核对邀请码是否正确/未停用/未用完，且姓名不少于 2 字';
+  }
+  if (lower.includes('password should be at least') || lower.includes('weak password')) {
+    return '密码长度或强度不足（至少 8 位字符）';
+  }
+  if (lower.includes('unable to validate email') || lower.includes('invalid email')) {
+    return '邮箱格式不正确，请重新输入';
+  }
   if (lower.includes('invite_code') || lower.includes('邀请码')) return String(raw);
   if (lower.includes('prevent_governance_change') || lower.includes('prevent_weight_change') || lower.includes('weights are locked')) {
     return '该场次已有评分记录，权重、主讲人与应评名单均已锁定不可修改';
@@ -254,9 +266,14 @@ export const auth = {
       }
     });
 
-    if (res?.access_token) {
-      cachedSession = res;
-      writeStoredSession(res);
+    const sessionObj = res?.access_token
+      ? res
+      : res?.session?.access_token
+        ? { ...res.session, user: res.session.user || res.user }
+        : null;
+    if (sessionObj) {
+      cachedSession = sessionObj;
+      writeStoredSession(sessionObj);
     }
     return res;
   },

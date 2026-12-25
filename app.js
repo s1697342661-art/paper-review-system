@@ -585,7 +585,7 @@ function syncLivePolling() {
       const statusEl = document.getElementById('qr-live-status');
       if (s && countEl) {
         const sr = state.ratings.filter((r) => String(r.session_id) === String(s.id));
-        const st = computeSessionStats(s, sr, { profileRoleById: getProfileRoleMap() });
+        const st = computeSessionStats(s, sr, { profileRoleById: getProfileRoleMap(), profiles: state.profiles });
         countEl.textContent = `${st.n} / ${st.expectedCount}`;
       }
       if (s && statusEl) {
@@ -796,7 +796,8 @@ function openQrModal(session) {
 
   const sessionRatings = state.ratings.filter((r) => String(r.session_id) === String(session.id));
   const stats = computeSessionStats(session, sessionRatings, {
-    profileRoleById: getProfileRoleMap()
+    profileRoleById: getProfileRoleMap(),
+    profiles: state.profiles
   });
 
   openModal({
@@ -1014,7 +1015,7 @@ function openSessionEditorModal(existingSession = null) {
         </div>
 
         <div class="field">
-          <label>应评成员范围（统计分母会自动剔除主讲人）</label>
+          <label>应评名单（全都不勾 = 默认所有在组非主讲成员均可评分；勾选后仅限勾中成员评分，产生首份评分后自动锁定）</label>
           <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;">
             ${voterChecks || '<span class="muted">暂无成员列表</span>'}
           </div>
@@ -1525,13 +1526,27 @@ function renderAuthView(main) {
           <label for="su-password">设置密码（至少 8 位） *</label>
           <input id="su-password" class="input" type="password" required minlength="8" autocomplete="new-password" placeholder="请设置强密码" />
         </div>
+        <div id="signup-inline-msg" class="alert hidden" role="alert" style="margin-bottom:12px;font-size:13px;line-height:1.5;"></div>
         <button type="submit" class="btn btn-primary btn-block">验证邀请码并注册</button>
       </form>
     `;
     mount.querySelector('#signup-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
+      const msgEl = mount.querySelector('#signup-inline-msg');
+      const showInline = (text, variant = 'danger') => {
+        if (!msgEl) return;
+        msgEl.className = `alert alert-${variant}`;
+        msgEl.textContent = text;
+        msgEl.classList.remove('hidden');
+      };
+      if (msgEl) {
+        msgEl.classList.add('hidden');
+        msgEl.textContent = '';
+      }
+
       btn.disabled = true;
+      btn.textContent = '正在验证邀请码并注册…';
       try {
         const res = await auth.signUp({
           inviteCode: mount.querySelector('#su-invite').value,
@@ -1541,26 +1556,35 @@ function renderAuthView(main) {
           password: mount.querySelector('#su-password').value,
           redirectTo: `${window.location.origin}${window.location.pathname}`
         });
-        if (res.access_token && res.user) {
+        const accessToken = res?.access_token || res?.session?.access_token || '';
+        const userObj = res?.user || res?.session?.user || null;
+
+        if (accessToken && userObj) {
           state.mode = 'supabase';
-          state.user = res.user;
-          const ok = await refreshSupabaseData();
+          state.user = userObj;
+          const ok = await refreshSupabaseData({ silent: true });
           if (ok) {
             state.view = state.profile?.role === 'leader' ? 'analytics' : 'rate';
-          }
-          render();
-          if (ok) {
+            render();
             showToast('注册成功并已自动登录', 'success');
+          } else {
+            clearSession();
+            state.user = null;
+            state.profile = null;
+            showInline('账号已创建，但初始化个人档案或加载数据失败。请直接切换到「组员登录」尝试登录，或联系组长检查数据库权限。', 'warn');
+            showToast('账号已创建，但加载数据失败，请尝试重新登录', 'warn', 7000);
           }
         } else {
-          state.authTab = 'member-login';
-          renderAuthView(main);
+          showInline('注册请求已提交！请前往注册邮箱点击确认链接后，再返回「组员登录」登录。', 'success');
           showToast('注册请求已提交，请前往邮箱点击确认链接后登录', 'info', 7000);
         }
       } catch (err) {
-        showToast(err.message || '注册失败', 'error', 6500);
+        const message = err?.message || '注册失败，请检查邀请码、邮箱与网络连接';
+        showInline(message, 'danger');
+        showToast(message, 'error', 6500);
       } finally {
         btn.disabled = false;
+        btn.textContent = '验证邀请码并注册';
       }
     });
   } else {
@@ -2086,7 +2110,8 @@ function renderRateView(main, session) {
 function renderAnalyticsView(main, session) {
   const sessionRatings = state.ratings.filter((r) => String(r.session_id) === String(session.id));
   const stats = computeSessionStats(session, sessionRatings, {
-    profileRoleById: getProfileRoleMap()
+    profileRoleById: getProfileRoleMap(),
+    profiles: state.profiles
   });
   const historical = computeHistoricalAverage(session.id, state.sessions, state.ratings);
   const delta =
