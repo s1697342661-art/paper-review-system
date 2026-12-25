@@ -1301,6 +1301,7 @@ function renderHeader() {
   const tabs = isRemovedUser()
     ? []
     : [
+        { id: 'home', label: '主页' },
         { id: 'rate', label: '提交评分' },
         { id: 'papers', label: '论文资料库' },
         { id: 'analytics', label: isLeader() ? '统计与实名总览' : '提交状态与隐私说明' }
@@ -1771,26 +1772,92 @@ function openSessionsListModal() {
   });
 }
 
+function renderHomeView(main) {
+  const cards = state.sessions
+    .map((s) => {
+      const submitted = state.ratings.some(
+        (r) => String(r.session_id) === String(s.id) && String(r.user_id) === String(state.user?.id)
+      );
+      const speaker = isSessionSpeaker(s);
+      const closed = s.status !== 'collecting';
+      const badge = speaker
+        ? '<span class="badge badge-info">本人主讲</span>'
+        : submitted
+          ? '<span class="badge badge-collecting">已提交</span>'
+          : closed
+            ? '<span class="badge badge-closed">已截止</span>'
+            : '<span class="badge badge-warn">待评分</span>';
+      const btnLabel = submitted ? '查看 / 修改评价' : closed || speaker ? '查看场次' : '进入评分';
+      const btnClass = !submitted && !closed && !speaker ? 'btn-primary' : '';
+      const linkedCount = getPapersForSession(s.id).length;
+
+      return `
+        <article class="paper-card">
+          <div class="paper-card-main">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <h3 class="paper-card-title" style="margin:0;">${esc(s.title)}</h3>
+              ${badge}
+            </div>
+            <div class="paper-card-meta">
+              <span>主讲人：<strong>${esc(s.speaker_name)}</strong></span>
+              <span>时间：${esc(formatDateTime(s.scheduled_at))}</span>
+              ${s.venue ? `<span>地点：${esc(s.venue)}</span>` : ''}
+              ${linkedCount > 0 ? `<span class="badge badge-info">含论文 PDF（${linkedCount}）</span>` : ''}
+            </div>
+          </div>
+          <div class="paper-card-actions">
+            <button type="button" class="btn btn-sm ${btnClass}" data-home-open-session="${esc(s.id)}">${btnLabel}</button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  main.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">论文分享主页</h2>
+          <p class="card-subtitle">共 ${state.sessions.length} 场分享 · 点击任意场次即可评分、查看已提交记录或下载对应论文 PDF</p>
+        </div>
+        ${isLeader() ? '<button type="button" class="btn btn-primary btn-sm" id="home-create-session">+ 新建场次</button>' : ''}
+      </div>
+      <div class="paper-list">
+        ${cards || '<p class="empty-state">当前还没有任何论文分享场次。</p>'}
+      </div>
+    </div>
+  `;
+
+  main.querySelector('#home-create-session')?.addEventListener('click', () => openSessionEditorModal(null));
+  main.querySelectorAll('[data-home-open-session]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activeSessionId = btn.dataset.homeOpenSession;
+      state.editingSessionId = null;
+      state.justSubmittedSessionId = null;
+      loadDraftForSession(getActiveSession());
+      state.view = 'rate';
+      render();
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    });
+  });
+}
+
 function renderSubmissionSuccessView(main, session, existing) {
   const closed = session.status !== 'collecting';
-  const justSubmitted = String(state.justSubmittedSessionId) === String(session.id);
-  const titleText = justSubmitted ? '评分已提交成功' : '已提交本场评分';
-  const subText = justSubmitted
-    ? '感谢你的认真反馈，你的评分与建议已安全保存。'
-    : '你已完成本场分享的评分，可查看填写记录或按需修改。';
+  const weights = session.weights || getDefaultWeights();
+  const weightedTotal = computeWeightedScore(existing.scores, weights);
   const submittedAt = formatDateTime(existing.updated_at || existing.created_at);
 
   main.innerHTML = `
-    ${renderSessionBar(session)}
-    <div class="submission-success-shell">
+    <div class="submission-success-shell" style="margin-top:26px;">
       <div class="card submission-success-card">
         <div class="success-icon-circle" aria-hidden="true">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
         </div>
-        <h2 class="submission-success-title">${titleText}</h2>
-        <p class="submission-success-sub">${subText}</p>
+        <h1 class="submission-success-title" style="font-size:24px;">谢谢你的评价！</h1>
+        <p class="submission-success-sub">评分已成功提交，你的反馈将匿名汇总给主讲人</p>
 
         <div class="submission-meta-list">
           <div class="submission-meta-row">
@@ -1805,24 +1872,25 @@ function renderSubmissionSuccessView(main, session, existing) {
             <span class="submission-meta-label">提交时间</span>
             <span class="submission-meta-value">${esc(submittedAt)}</span>
           </div>
+          ${
+            Number.isFinite(weightedTotal)
+              ? `<div class="submission-meta-row">
+                   <span class="submission-meta-label">本次加权总分</span>
+                   <span class="submission-meta-value"><span class="badge badge-collecting">${weightedTotal.toFixed(2)} / 10.00</span></span>
+                 </div>`
+              : ''
+          }
         </div>
 
-        <p class="submission-privacy-note">对主讲人及其他成员匿名，仅组长可实名核对</p>
-
-        <div class="submission-actions">
-          <button type="button" class="btn btn-primary btn-block" id="btn-view-my-submission">查看我填写的内容</button>
-          <button type="button" class="btn btn-block" id="btn-edit-my-submission" ${closed ? 'disabled' : ''}>重新填写 / 修改评分</button>
-          ${closed ? '<p class="submission-closed-note">该场次已截止，无法修改评分</p>' : ''}
-        </div>
-
-        <div class="submission-back-link">
-          <button type="button" class="auth-text-link" id="btn-back-sessions">返回场次列表</button>
+        <div class="submission-actions" style="gap:10px;">
+          <button type="button" class="btn btn-primary btn-block" id="btn-view-my-submission">查看我填的结果</button>
+          <button type="button" class="btn btn-block" id="btn-edit-my-submission" ${closed ? 'disabled' : ''}>重新填写</button>
+          ${closed ? '<p class="submission-closed-note">该场次已截止，无法重新填写</p>' : ''}
+          <button type="button" class="btn btn-dark-outline btn-block" id="btn-back-home">回到主页</button>
         </div>
       </div>
     </div>
   `;
-
-  attachSessionBarEvents(main, session);
 
   main.querySelector('#btn-view-my-submission')?.addEventListener('click', () => {
     openMySubmissionModal(session, existing);
@@ -1840,10 +1908,15 @@ function renderSubmissionSuccessView(main, session, existing) {
       suggestions: existing.suggestions || ''
     };
     renderRateView(main, session);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   });
 
-  main.querySelector('#btn-back-sessions')?.addEventListener('click', () => {
-    openSessionsListModal();
+  main.querySelector('#btn-back-home')?.addEventListener('click', () => {
+    state.editingSessionId = null;
+    state.justSubmittedSessionId = null;
+    state.view = 'home';
+    render();
+    window.scrollTo({ top: 0, behavior: 'auto' });
   });
 }
 
@@ -2089,13 +2162,22 @@ function renderRateView(main, session) {
         }
         persistSandboxState();
       } else {
-        await db.upsertRating(payload);
-        await refreshSupabaseData();
+        const saved = await db.upsertRating(payload);
+        const refreshed = await refreshSupabaseData({ silent: true });
+        if (!refreshed && saved) {
+          const idx = state.ratings.findIndex(
+            (r) => String(r.session_id) === String(session.id) && String(r.user_id) === String(state.user.id)
+          );
+          if (idx >= 0) state.ratings[idx] = saved;
+          else state.ratings.unshift(saved);
+        }
       }
       clearDraft(session.id);
       state.editingSessionId = null;
       state.justSubmittedSessionId = session.id;
-      showToast(existing ? '评分已成功更新！' : '评分已提交成功！', 'success');
+      state.view = 'rate';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast(existing ? '评分已成功更新！' : '谢谢你的评价！评分已提交成功', 'success');
     } catch (err) {
       // 提交失败时保留本地草稿！
       saveDraft();
@@ -3196,6 +3278,12 @@ function render() {
       render();
       showToast('已安全退出登录', 'success');
     });
+    return;
+  }
+
+  if (state.view === 'home') {
+    stopLivePolling();
+    renderHomeView(main);
     return;
   }
 
