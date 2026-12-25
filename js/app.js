@@ -31,9 +31,9 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=18';
+} from './charts.js?v=17';
 import { renderQrSvg } from './qr.js';
-import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=18';
+import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=17';
 
 // ============================================================================
 // 状态管理
@@ -2535,12 +2535,12 @@ function renderAnalyticsView(main, session) {
       <div class="card">
         <h3 class="card-title" style="margin-bottom:6px;">分维度离散度（均分 ± σ）</h3>
         <p class="card-subtitle" style="margin-bottom:10px;">圆点为均分，色带为 1 个标准差波动区间</p>
-        <div class="chart-list-fill">${renderStdDevBarsHtml(stats.dimensionStats, stats.decimals)}</div>
+        ${renderStdDevBarsHtml(stats.dimensionStats, stats.decimals)}
       </div>
       <div class="card">
         <h3 class="card-title" style="margin-bottom:6px;">优先改进维度排序</h3>
         <p class="card-subtitle" style="margin-bottom:10px;">结合「扣分 × 权重」排序：越靠前说明越拉低总分、越值得优先讲透</p>
-        <div class="chart-list-fill">${renderAttentionBarsHtml(stats.attentionPriorities)}</div>
+        ${renderAttentionBarsHtml(stats.attentionPriorities)}
       </div>
     </div>
 
