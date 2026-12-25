@@ -31,9 +31,9 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=16';
+} from './charts.js?v=17';
 import { renderQrSvg } from './qr.js';
-import { buildCsv, downloadCsvFile } from './csv.js';
+import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=17';
 
 // ============================================================================
 // 状态管理
@@ -986,20 +986,26 @@ async function openBlindedFeedbackModal(session) {
         ${renderList(sheet.openQuestions, '暂无显式提问')}
       </div>
       <div class="toolbar-row no-print" style="justify-content:flex-end;">
-        <button type="button" class="btn btn-sm" id="export-blind-csv">导出匿名反馈 CSV</button>
+        <button type="button" class="btn btn-sm" id="export-blind-csv">导出匿名反馈单（Excel）</button>
         <button type="button" class="btn btn-primary btn-sm" id="print-blind-btn">打印反馈单</button>
       </div>
     `,
     onMount(dialog) {
       dialog.querySelector('#print-blind-btn')?.addEventListener('click', () => window.print());
       dialog.querySelector('#export-blind-csv')?.addEventListener('click', () => {
-        const csv = buildCsv(
-          ['标签', '做得好的地方', '改进建议与追问'],
-          sheet.entries.map((e) => [e.tags.join(' / '), e.strengths, e.suggestions])
-        );
-        downloadCsvFile(`blinded-feedback-${session.id}.csv`, csv);
-        recordAudit('EXPORT_BLINDED_CSV', 'session', session.id, { count: sheet.totalCount });
-        showToast('已导出匿名打乱反馈单 CSV（含 BOM 与公式注入防护）', 'success');
+        const dateStr = formatIsoDate();
+        const bytes = buildXlsxBytes({
+          sheetName: '匿名反馈单',
+          title: `${session.title} · 匿名反馈单（主讲人：${session.speaker_name}）`,
+          subtitle: `导出时间：${dateStr} · 共 ${sheet.totalCount} 份匿名反馈 · 已隐藏姓名、时间与提交顺序`,
+          headers: ['标签', '做得好的地方', '改进建议与追问'],
+          rows: sheet.entries.map((e) => [e.tags.join(' / '), e.strengths || '—', e.suggestions || '—']),
+          colWidths: [28, 42, 52],
+          colAlign: ['left', 'left', 'left']
+        });
+        downloadXlsxFile(`匿名反馈单_${sanitizeFilenamePart(session.title)}_${dateStr}.xlsx`, bytes);
+        recordAudit('EXPORT_BLINDED_CSV', 'session', session.id, { count: sheet.totalCount, format: 'xlsx' });
+        showToast('已导出匿名反馈单 Excel（WPS / Excel 可直接打开）', 'success');
       });
     }
   });
@@ -2545,7 +2551,7 @@ function renderAnalyticsView(main, session) {
           <p class="card-subtitle">导出表格可用 Excel / WPS 直接打开；可查看每位成员的 6 项分项小分与完整评语</p>
         </div>
         <div class="toolbar-row">
-          <button type="button" class="btn btn-sm" id="btn-export-leader-csv">导出实名 CSV</button>
+          <button type="button" class="btn btn-sm" id="btn-export-leader-csv">导出实名 Excel</button>
           <button type="button" class="btn btn-sm btn-primary" id="btn-analytics-blind">导出匿名反馈单</button>
         </div>
       </div>
@@ -2632,29 +2638,48 @@ function renderAnalyticsView(main, session) {
   });
   main.querySelector('#btn-analytics-blind')?.addEventListener('click', () => openBlindedFeedbackModal(session));
   main.querySelector('#btn-export-leader-csv')?.addEventListener('click', () => {
+    const dateStr = formatIsoDate();
+    const shortLabels = {
+      topic_value: '选题',
+      method_depth: '方法',
+      logic_clarity: '逻辑',
+      slides_visual: 'PPT',
+      qa_performance: '问答',
+      critical_thinking: '批判'
+    };
     const headers = [
       '评分人',
-      '角色',
+      '身份',
       '加权总分',
-      ...DIMENSIONS.map((d) => d.shortLabel),
+      ...DIMENSIONS.map((d) => shortLabels[d.key] || d.shortLabel),
       '标签',
       '做得好的地方',
-      '改进建议',
+      '改进建议与追问',
       '更新时间'
     ];
     const rows = sessionRatings.map((r) => [
       getProfileName(r.user_id),
       (getProfileRoleMap()[String(r.user_id)] || 'member') === 'leader' ? '组长' : '成员',
-      computeWeightedScore(r.scores, stats.weights).toFixed(2),
-      ...DIMENSIONS.map((d) => r.scores[d.key]),
-      (r.tags || []).join(' / '),
-      r.strengths || '',
-      r.suggestions || '',
+      Number(computeWeightedScore(r.scores, stats.weights).toFixed(2)),
+      ...DIMENSIONS.map((d) => (r.scores?.[d.key] ?? '')),
+      (r.tags || []).join(' / ') || '—',
+      r.strengths || '—',
+      r.suggestions || '—',
       formatDateTime(r.updated_at)
     ]);
-    downloadCsvFile(`leader-ratings-${session.id}.csv`, buildCsv(headers, rows));
-    recordAudit('EXPORT_LEADER_CSV', 'session', session.id, { count: rows.length });
-    showToast('已导出实名核对表 CSV', 'success');
+    const bytes = buildXlsxBytes({
+      sheetName: '实名评分汇总',
+      title: `${session.title} · 实名评分汇总（主讲人：${session.speaker_name}）`,
+      subtitle: `导出时间：${dateStr} · 共 ${rows.length} 份评分 · 仅组长可见（含加权总分与 6 项分项小分）`,
+      headers,
+      rows,
+      colWidths: [14, 10, 12, 10, 10, 10, 10, 10, 10, 26, 38, 46, 18],
+      colAlign: ['center', 'center', 'bold-center', 'center', 'center', 'center', 'center', 'center', 'center', 'left', 'left', 'left', 'center'],
+      numericCols: [2, 3, 4, 5, 6, 7, 8]
+    });
+    downloadXlsxFile(`实名评分汇总_${sanitizeFilenamePart(session.title)}_${dateStr}.xlsx`, bytes);
+    recordAudit('EXPORT_LEADER_CSV', 'session', session.id, { count: rows.length, format: 'xlsx' });
+    showToast('已导出实名评分汇总 Excel（WPS / Excel 可直接打开）', 'success');
   });
 }
 
