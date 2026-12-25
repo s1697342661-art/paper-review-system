@@ -1204,3 +1204,212 @@ tr:last-child td {
     border: none;
   }
 }
+
+/* Post-Submission Success Screen */
+.submission-success-shell {
+  max-width: 560px;
+  margin: 18px auto 28px;
+}
+.submission-success-card {
+  text-align: center;
+  padding: 32px 24px 28px;
+}
+.success-icon-circle {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  background: #dcfce7;
+  color: #15803d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 6px rgba(22, 163, 74, 0.08);
+}
+.submission-success-title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+}
+.submission-success-sub {
+  margin: 0 0 20px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.submission-meta-list {
+  text-align: left;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin: 0 0 18px;
+  display: grid;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.submission-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.submission-meta-label {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.submission-meta-value {
+  color: var(--text);
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+.submission-privacy-note {
+  margin: 0 0 20px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.submission-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.submission-actions .btn-block {
+  width: 100%;
+  justify-content: center;
+}
+.submission-closed-note {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--warning, #b45309);
+}
+.submission-back-link {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.summary-score-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 12px 0 14px;
+}
+.summary-score-item {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+.summary-total-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+  font-size: 14px;
+}
+.session-picker-list {
+  display: grid;
+  gap: 8px;
+}
+.session-picker-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.session-picker-item:hover {
+  border-color: var(--accent, #1d4ed8);
+  background: var(--surface-subtle);
+}
+.session-picker-item.active {
+  border-color: #0f172a;
+  background: #f8fafc;
+}
+@media (max-width: 480px) {
+  .summary-score-grid {
+    grid-template-columns: 1fr;
+  }
+  .submission-meta-row {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .submission-meta-value {
+    text-align: left;
+  }
+}
+
+/* Paper Library */
+.paper-list {
+  display: grid;
+  gap: 12px;
+}
+.paper-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.paper-card-main {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.paper-card-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  word-break: break-word;
+}
+.paper-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.paper-card-notes {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.paper-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.session-paper-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
