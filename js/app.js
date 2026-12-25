@@ -11,7 +11,7 @@
  */
 
 import { CONFIG, isSupabaseConfigured } from './config.js';
-import { auth, db, clearSession, getStoredSession } from './supabase.js';
+import { auth, db, clearSession, getStoredSession, validatePaperFile } from './supabase.js';
 import {
   DIMENSIONS,
   QUICK_TAGS,
@@ -50,6 +50,7 @@ const state = {
   ratings: [], // leader sees all; member sees own in supabase mode
   inviteCodes: [],
   auditLogs: [],
+  papers: [],
   activeSessionId: null,
   draft: {
     sessionId: null,
@@ -63,7 +64,9 @@ const state = {
   lastModalTrigger: null,
   pollTimer: null,
   qrModalSessionId: null,
-  recoveryToken: null
+  recoveryToken: null,
+  editingSessionId: null,
+  justSubmittedSessionId: null
 };
 
 // ============================================================================
@@ -87,8 +90,12 @@ function formatDateTime(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function isRemovedUser() {
+  return state.profile?.status === 'removed';
+}
+
 function isLeader() {
-  return state.profile?.role === 'leader';
+  return state.profile?.role === 'leader' && !isRemovedUser();
 }
 
 function getActiveSession() {
@@ -240,11 +247,11 @@ function createInitialSandboxData() {
 
   return {
     profiles: [
-      { id: leaderId, full_name: '组长（体验视角）', student_no: 'LAB001', role: 'leader', created_at: '2026-12-01T08:00:00Z' },
-      { id: member1, full_name: '林思远', student_no: '202601', role: 'member', created_at: '2026-12-02T08:00:00Z' },
-      { id: member2, full_name: '陈知微', student_no: '202602', role: 'member', created_at: '2026-12-02T08:05:00Z' },
-      { id: member3, full_name: '周明哲', student_no: '202603', role: 'member', created_at: '2026-12-02T08:10:00Z' },
-      { id: member4, full_name: '赵雨桐', student_no: '202604', role: 'member', created_at: '2026-12-02T08:15:00Z' }
+      { id: leaderId, full_name: '组长（体验视角）', student_no: 'LAB001', role: 'leader', status: 'active', created_at: '2026-12-01T08:00:00Z' },
+      { id: member1, full_name: '林思远', student_no: '202601', role: 'member', status: 'active', created_at: '2026-12-02T08:00:00Z' },
+      { id: member2, full_name: '陈知微', student_no: '202602', role: 'member', status: 'active', created_at: '2026-12-02T08:05:00Z' },
+      { id: member3, full_name: '周明哲', student_no: '202603', role: 'member', status: 'active', created_at: '2026-12-02T08:10:00Z' },
+      { id: member4, full_name: '赵雨桐', student_no: '202604', role: 'member', status: 'active', created_at: '2026-12-02T08:15:00Z' }
     ],
     sessions: [
       {
@@ -331,7 +338,8 @@ function createInitialSandboxData() {
     ],
     auditLogs: [
       { id: 1, actor_id: leaderId, action: 'SANDBOX_INIT', target_type: 'system', target_id: 'local', detail: { note: '进入仅本地体验沙盒（无云端持久化）' }, created_at: '2026-12-24T08:00:00Z' }
-    ]
+    ],
+    papers: []
   };
 }
 
@@ -358,7 +366,8 @@ function persistSandboxState() {
     sessions: state.sessions,
     ratings: state.ratings,
     inviteCodes: state.inviteCodes,
-    auditLogs: state.auditLogs
+    auditLogs: state.auditLogs,
+    papers: state.papers
   };
   return safeStorageSet(CONFIG.SANDBOX_STORAGE_KEY, JSON.stringify(payload));
 }
@@ -371,6 +380,7 @@ function enterSandboxMode(role = 'leader') {
   state.ratings = data.ratings;
   state.inviteCodes = data.inviteCodes || [];
   state.auditLogs = data.auditLogs || [];
+  state.papers = data.papers || [];
 
   const chosen =
     role === 'leader'
@@ -446,6 +456,17 @@ async function refreshSupabaseData(options = {}) {
     }
     state.profile = profile;
 
+    if (profile.status === 'removed') {
+      state.profiles = [profile];
+      state.sessions = [];
+      state.ratings = [];
+      state.inviteCodes = [];
+      state.auditLogs = [];
+      state.papers = [];
+      state.activeSessionId = null;
+      return true;
+    }
+
     const sessions = await db.listSessions();
     state.sessions = Array.isArray(sessions) ? sessions : [];
 
@@ -472,6 +493,13 @@ async function refreshSupabaseData(options = {}) {
       const urlSession = new URLSearchParams(window.location.search).get('session');
       const matched = urlSession && state.sessions.find((s) => s.id === urlSession);
       state.activeSessionId = matched ? matched.id : state.sessions[0]?.id || null;
+    }
+
+    try {
+      const papers = await db.listPapers();
+      state.papers = Array.isArray(papers) ? papers : [];
+    } catch {
+      state.papers = [];
     }
 
     loadDraftForSession(getActiveSession());
@@ -557,7 +585,7 @@ function syncLivePolling() {
       const statusEl = document.getElementById('qr-live-status');
       if (s && countEl) {
         const sr = state.ratings.filter((r) => String(r.session_id) === String(s.id));
-        const st = computeSessionStats(s, sr, { profileRoleById: getProfileRoleMap() });
+        const st = computeSessionStats(s, sr, { profileRoleById: getProfileRoleMap(), profiles: state.profiles });
         countEl.textContent = `${st.n} / ${st.expectedCount}`;
       }
       if (s && statusEl) {
@@ -768,7 +796,8 @@ function openQrModal(session) {
 
   const sessionRatings = state.ratings.filter((r) => String(r.session_id) === String(session.id));
   const stats = computeSessionStats(session, sessionRatings, {
-    profileRoleById: getProfileRoleMap()
+    profileRoleById: getProfileRoleMap(),
+    profiles: state.profiles
   });
 
   openModal({
@@ -898,19 +927,21 @@ function openSessionEditorModal(existingSession = null) {
   );
 
   const memberOptions = state.profiles
+    .filter((p) => p.status !== 'removed' || String(existingSession?.speaker_user_id) === String(p.id))
     .map(
       (p) =>
-        `<option value="${esc(p.id)}" ${String(existingSession?.speaker_user_id) === String(p.id) ? 'selected' : ''}>${esc(p.full_name)}（${p.role === 'leader' ? '组长' : '成员'}）</option>`
+        `<option value="${esc(p.id)}" ${String(existingSession?.speaker_user_id) === String(p.id) ? 'selected' : ''}>${esc(p.full_name)}（${p.role === 'leader' ? '组长' : '成员'}${p.status === 'removed' ? '·已移出' : ''}）</option>`
     )
     .join('');
 
   const expectedIds = new Set((existingSession?.expected_voter_ids || []).map(String));
   const voterChecks = state.profiles
+    .filter((p) => p.status !== 'removed' || (isEdit && expectedIds.has(String(p.id))))
     .map(
       (p) => `
       <label style="display:inline-flex;align-items:center;gap:5px;margin-right:12px;font-size:13px;">
-        <input type="checkbox" name="expected_voter" value="${esc(p.id)}" ${!isEdit || expectedIds.has(String(p.id)) ? 'checked' : ''} ${locked ? 'disabled' : ''} />
-        ${esc(p.full_name)}
+        <input type="checkbox" name="expected_voter" value="${esc(p.id)}" ${(!isEdit && p.status !== 'removed') || (isEdit && expectedIds.has(String(p.id))) ? 'checked' : ''} ${locked ? 'disabled' : ''} />
+        ${esc(p.full_name)}${p.status === 'removed' ? '<span class="muted">（已移出）</span>' : ''}
       </label>
     `
     )
@@ -961,6 +992,10 @@ function openSessionEditorModal(existingSession = null) {
             <input id="se-url" class="input" type="url" value="${esc(existingSession?.paper_url || '')}" placeholder="https://arxiv.org/abs/..." />
           </div>
         </div>
+        <div class="field">
+          <label for="se-paper-pdf">关联论文 PDF（选填，同时存入论文资料库，仅 .pdf，≤ 20 MB）</label>
+          <input id="se-paper-pdf" class="input" type="file" accept=".pdf,application/pdf" />
+        </div>
         <div class="form-row cols-3">
           <div class="field">
             <label for="se-status">状态</label>
@@ -980,7 +1015,7 @@ function openSessionEditorModal(existingSession = null) {
         </div>
 
         <div class="field">
-          <label>应评成员范围（统计分母会自动剔除主讲人）</label>
+          <label>应评名单（全都不勾 = 默认所有在组非主讲成员均可评分；勾选后仅限勾中成员评分，产生首份评分后自动锁定）</label>
           <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;">
             ${voterChecks || '<span class="muted">暂无成员列表</span>'}
           </div>
@@ -1054,7 +1089,18 @@ function openSessionEditorModal(existingSession = null) {
           ...(locked ? {} : { speaker_user_id, expected_voter_ids, weights: nextWeights })
         };
 
+        const pdfFile = dialog.querySelector('#se-paper-pdf')?.files?.[0] || null;
+        if (pdfFile) {
+          try {
+            validatePaperFile(pdfFile);
+          } catch (err) {
+            showToast(err.message, 'error', 6000);
+            return;
+          }
+        }
+
         try {
+          let targetSessionId = isEdit ? existingSession.id : null;
           if (state.mode === 'sandbox') {
             if (isEdit) {
               Object.assign(existingSession, payload);
@@ -1080,10 +1126,40 @@ function openSessionEditorModal(existingSession = null) {
                 ...payload,
                 weights: nextWeights
               });
+              targetSessionId = created.id;
               state.activeSessionId = created.id;
               await recordAudit('CREATE_SESSION', 'session', created.id, { title });
             }
+            if (pdfFile && targetSessionId) {
+              const filePath = await db.uploadPaperFile(pdfFile, state.user.id);
+              await db.createPaperRecord({
+                title: title || pdfFile.name.replace(/\.pdf$/i, ''),
+                session_id: targetSessionId,
+                uploader_id: state.user.id,
+                file_path: filePath,
+                file_name: pdfFile.name,
+                file_size: pdfFile.size,
+                mime_type: 'application/pdf',
+                notes: '创建/编辑场次时联动上传'
+              });
+            }
             await refreshSupabaseData();
+          }
+          if (pdfFile && state.mode === 'sandbox') {
+            state.papers.unshift({
+              id: genId(),
+              title: title || pdfFile.name.replace(/\.pdf$/i, ''),
+              session_id: isEdit ? existingSession.id : state.activeSessionId,
+              uploader_id: state.user.id,
+              file_path: `sandbox/${genId()}.pdf`,
+              file_name: pdfFile.name,
+              file_size: pdfFile.size,
+              mime_type: 'application/pdf',
+              notes: '仅本地演示模式，无法真实保存 PDF 至云端',
+              created_at: new Date().toISOString()
+            });
+            persistSandboxState();
+            showToast('仅本地演示模式，无法真实保存 PDF 至云端', 'warn', 6000);
           }
           closeModal();
           render();
@@ -1222,10 +1298,14 @@ function renderHeader() {
     return;
   }
 
-  const tabs = [
-    { id: 'rate', label: '提交评分' },
-    { id: 'analytics', label: isLeader() ? '统计与实名总览' : '提交状态与隐私说明' }
-  ];
+  const tabs = isRemovedUser()
+    ? []
+    : [
+        { id: 'home', label: '主页' },
+        { id: 'rate', label: '提交评分' },
+        { id: 'papers', label: '论文资料库' },
+        { id: 'analytics', label: isLeader() ? '统计与实名总览' : '提交状态与隐私说明' }
+      ];
   if (isLeader()) {
     tabs.push({ id: 'admin', label: '场次与治理' });
   }
@@ -1247,7 +1327,7 @@ function renderHeader() {
   actionsEl.innerHTML = `
     <span class="user-chip">
       <span>${esc(state.profile.full_name)}</span>
-      <span class="role-pill ${isLeader() ? 'leader' : ''}">${isLeader() ? '组长' : '成员'}</span>
+      <span class="role-pill ${isRemovedUser() ? '' : isLeader() ? 'leader' : ''}">${isRemovedUser() ? '已移出' : isLeader() ? '组长' : '成员'}</span>
     </span>
     <button type="button" class="btn btn-sm btn-ghost" id="hdr-logout-btn">退出</button>
   `;
@@ -1379,6 +1459,12 @@ function renderAuthView(main) {
           return;
         }
 
+        if (state.profile?.status === 'removed') {
+          render();
+          showToast('该账号已被组长移出本小组', 'error', 6500);
+          return;
+        }
+
         const actualRole = state.profile?.role;
         // 真实 RBAC 校验（不信任前端入口 Tab）
         if (portal === 'leader' && actualRole !== 'leader') {
@@ -1441,13 +1527,27 @@ function renderAuthView(main) {
           <label for="su-password">设置密码（至少 8 位） *</label>
           <input id="su-password" class="input" type="password" required minlength="8" autocomplete="new-password" placeholder="请设置强密码" />
         </div>
+        <div id="signup-inline-msg" class="alert hidden" role="alert" style="margin-bottom:12px;font-size:13px;line-height:1.5;"></div>
         <button type="submit" class="btn btn-primary btn-block">验证邀请码并注册</button>
       </form>
     `;
     mount.querySelector('#signup-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
+      const msgEl = mount.querySelector('#signup-inline-msg');
+      const showInline = (text, variant = 'danger') => {
+        if (!msgEl) return;
+        msgEl.className = `alert alert-${variant}`;
+        msgEl.textContent = text;
+        msgEl.classList.remove('hidden');
+      };
+      if (msgEl) {
+        msgEl.classList.add('hidden');
+        msgEl.textContent = '';
+      }
+
       btn.disabled = true;
+      btn.textContent = '正在验证邀请码并注册…';
       try {
         const res = await auth.signUp({
           inviteCode: mount.querySelector('#su-invite').value,
@@ -1457,26 +1557,35 @@ function renderAuthView(main) {
           password: mount.querySelector('#su-password').value,
           redirectTo: `${window.location.origin}${window.location.pathname}`
         });
-        if (res.access_token && res.user) {
+        const accessToken = res?.access_token || res?.session?.access_token || '';
+        const userObj = res?.user || res?.session?.user || null;
+
+        if (accessToken && userObj) {
           state.mode = 'supabase';
-          state.user = res.user;
-          const ok = await refreshSupabaseData();
+          state.user = userObj;
+          const ok = await refreshSupabaseData({ silent: true });
           if (ok) {
             state.view = state.profile?.role === 'leader' ? 'analytics' : 'rate';
-          }
-          render();
-          if (ok) {
+            render();
             showToast('注册成功并已自动登录', 'success');
+          } else {
+            clearSession();
+            state.user = null;
+            state.profile = null;
+            showInline('账号已创建，但初始化个人档案或加载数据失败。请直接切换到「组员登录」尝试登录，或联系组长检查数据库权限。', 'warn');
+            showToast('账号已创建，但加载数据失败，请尝试重新登录', 'warn', 7000);
           }
         } else {
-          state.authTab = 'member-login';
-          renderAuthView(main);
+          showInline('注册请求已提交！请前往注册邮箱点击确认链接后，再返回「组员登录」登录。', 'success');
           showToast('注册请求已提交，请前往邮箱点击确认链接后登录', 'info', 7000);
         }
       } catch (err) {
-        showToast(err.message || '注册失败', 'error', 6500);
+        const message = err?.message || '注册失败，请检查邀请码、邮箱与网络连接';
+        showInline(message, 'danger');
+        showToast(message, 'error', 6500);
       } finally {
         btn.disabled = false;
+        btn.textContent = '验证邀请码并注册';
       }
     });
   } else {
@@ -1533,6 +1642,7 @@ function renderSessionBar(session) {
         </div>
       </div>
       <div class="session-controls">
+        ${getPapersForSession(session?.id).length > 0 ? `<button type="button" class="btn btn-sm btn-primary" id="btn-open-session-pdf">查看本场论文 PDF</button>` : ''}
         <button type="button" class="btn btn-sm" id="btn-open-qr">扫码投屏</button>
         <button type="button" class="btn btn-sm" id="btn-open-blind">脱敏反馈单</button>
       </div>
@@ -1543,11 +1653,271 @@ function renderSessionBar(session) {
 function attachSessionBarEvents(container, session) {
   container.querySelector('#session-switcher')?.addEventListener('change', (e) => {
     state.activeSessionId = e.target.value;
+    state.editingSessionId = null;
+    state.justSubmittedSessionId = null;
     loadDraftForSession(getActiveSession());
     render();
   });
   container.querySelector('#btn-open-qr')?.addEventListener('click', () => openQrModal(session));
+  container.querySelector('#btn-open-session-pdf')?.addEventListener('click', () => {
+    const linked = getPapersForSession(session?.id);
+    if (linked.length === 1) {
+      openPaperPdf(linked[0]);
+    } else if (linked.length > 1) {
+      state.view = 'papers';
+      render();
+    }
+  });
   container.querySelector('#btn-open-blind')?.addEventListener('click', () => openBlindedFeedbackModal(session));
+}
+
+function openMySubmissionModal(session, existing) {
+  const weights = session.weights || getDefaultWeights();
+  const total = computeWeightedScore(existing.scores, weights);
+  const scoresHtml = DIMENSIONS.map((d) => {
+    const val = existing.scores?.[d.key];
+    return `
+      <div class="summary-score-item">
+        <span>${esc(d.label)} <span class="muted" style="font-size:12px;">(${esc(weights[d.key] ?? d.defaultWeight)}%)</span></span>
+        <strong>${Number.isInteger(val) ? `${val} 分` : '—'}</strong>
+      </div>
+    `;
+  }).join('');
+
+  const tagsHtml = Array.isArray(existing.tags) && existing.tags.length > 0
+    ? existing.tags.map((t) => `<span class="tag-chip active" style="cursor:default;">${esc(t)}</span>`).join('')
+    : '<span class="muted">未选择标签</span>';
+
+  openModal({
+    title: '我填写的评分内容',
+    wide: true,
+    bodyHtml: `
+      <div style="text-align:left;">
+        <p class="muted" style="margin:0 0 12px;font-size:13px;">
+          ${esc(session.title)} · 主讲人：${esc(session.speaker_name)} · 提交时间：${esc(formatDateTime(existing.updated_at || existing.created_at))}
+        </p>
+        <div class="summary-total-banner">
+          <span>加权总分</span>
+          <span>${total.toFixed(2)} / 10.00</span>
+        </div>
+        <div class="summary-score-grid">${scoresHtml}</div>
+        <div style="margin-bottom:12px;">
+          <div style="font-size:13px;font-weight:600;margin-bottom:6px;">快捷标签</div>
+          <div class="tag-list">${tagsHtml}</div>
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label>做得好的地方 / 亮点</label>
+          <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;min-height:38px;">${esc(existing.strengths || '（未填写）')}</div>
+        </div>
+        <div class="field" style="margin-bottom:14px;">
+          <label>建议或疑问</label>
+          <div style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:13.5px;white-space:pre-wrap;min-height:38px;">${esc(existing.suggestions || '（未填写）')}</div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;">
+          <button type="button" class="btn btn-primary btn-sm" id="close-my-submission">关闭</button>
+        </div>
+      </div>
+    `,
+    onMount(dialog) {
+      dialog.querySelector('#close-my-submission')?.addEventListener('click', closeModal);
+    }
+  });
+}
+
+function openSessionsListModal() {
+  const rows = state.sessions
+    .map((s) => {
+      const submitted = state.ratings.some(
+        (r) => String(r.session_id) === String(s.id) && String(r.user_id) === String(state.user?.id)
+      );
+      const active = String(s.id) === String(state.activeSessionId);
+      const speaker = isSessionSpeaker(s);
+      const statusBadge = speaker
+        ? '<span class="badge badge-info">本人主讲</span>'
+        : submitted
+          ? '<span class="badge badge-collecting">已提交</span>'
+          : s.status === 'collecting'
+            ? '<span class="badge badge-warn">待评分</span>'
+            : '<span class="badge badge-closed">已截止</span>';
+      return `
+        <button type="button" class="session-picker-item ${active ? 'active' : ''}" data-pick-session="${esc(s.id)}">
+          <div>
+            <div style="font-weight:700;color:var(--text);font-size:14px;">${esc(s.title)}</div>
+            <div class="muted" style="font-size:12.5px;margin-top:2px;">主讲人：${esc(s.speaker_name)} · ${esc(formatDateTime(s.scheduled_at))}</div>
+          </div>
+          ${statusBadge}
+        </button>
+      `;
+    })
+    .join('');
+
+  openModal({
+    title: '选择论文分享场次',
+    wide: true,
+    bodyHtml: `
+      <div class="session-picker-list">${rows || '<p class="empty-state">暂无场次</p>'}</div>
+    `,
+    onMount(dialog) {
+      dialog.querySelectorAll('[data-pick-session]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.activeSessionId = btn.dataset.pickSession;
+          state.editingSessionId = null;
+          state.justSubmittedSessionId = null;
+          loadDraftForSession(getActiveSession());
+          closeModal();
+          render();
+        });
+      });
+    }
+  });
+}
+
+function renderHomeView(main) {
+  const cards = state.sessions
+    .map((s) => {
+      const submitted = state.ratings.some(
+        (r) => String(r.session_id) === String(s.id) && String(r.user_id) === String(state.user?.id)
+      );
+      const speaker = isSessionSpeaker(s);
+      const closed = s.status !== 'collecting';
+      const badge = speaker
+        ? '<span class="badge badge-info">本人主讲</span>'
+        : submitted
+          ? '<span class="badge badge-collecting">已提交</span>'
+          : closed
+            ? '<span class="badge badge-closed">已截止</span>'
+            : '<span class="badge badge-warn">待评分</span>';
+      const btnLabel = submitted ? '查看 / 修改评价' : closed || speaker ? '查看场次' : '进入评分';
+      const btnClass = !submitted && !closed && !speaker ? 'btn-primary' : '';
+      const linkedCount = getPapersForSession(s.id).length;
+
+      return `
+        <article class="paper-card">
+          <div class="paper-card-main">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <h3 class="paper-card-title" style="margin:0;">${esc(s.title)}</h3>
+              ${badge}
+            </div>
+            <div class="paper-card-meta">
+              <span>主讲人：<strong>${esc(s.speaker_name)}</strong></span>
+              <span>时间：${esc(formatDateTime(s.scheduled_at))}</span>
+              ${s.venue ? `<span>地点：${esc(s.venue)}</span>` : ''}
+              ${linkedCount > 0 ? `<span class="badge badge-info">含论文 PDF（${linkedCount}）</span>` : ''}
+            </div>
+          </div>
+          <div class="paper-card-actions">
+            <button type="button" class="btn btn-sm ${btnClass}" data-home-open-session="${esc(s.id)}">${btnLabel}</button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  main.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">论文分享主页</h2>
+          <p class="card-subtitle">共 ${state.sessions.length} 场分享 · 点击任意场次即可评分、查看已提交记录或下载对应论文 PDF</p>
+        </div>
+        ${isLeader() ? '<button type="button" class="btn btn-primary btn-sm" id="home-create-session">+ 新建场次</button>' : ''}
+      </div>
+      <div class="paper-list">
+        ${cards || '<p class="empty-state">当前还没有任何论文分享场次。</p>'}
+      </div>
+    </div>
+  `;
+
+  main.querySelector('#home-create-session')?.addEventListener('click', () => openSessionEditorModal(null));
+  main.querySelectorAll('[data-home-open-session]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activeSessionId = btn.dataset.homeOpenSession;
+      state.editingSessionId = null;
+      state.justSubmittedSessionId = null;
+      loadDraftForSession(getActiveSession());
+      state.view = 'rate';
+      render();
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    });
+  });
+}
+
+function renderSubmissionSuccessView(main, session, existing) {
+  const closed = session.status !== 'collecting';
+  const weights = session.weights || getDefaultWeights();
+  const weightedTotal = computeWeightedScore(existing.scores, weights);
+  const submittedAt = formatDateTime(existing.updated_at || existing.created_at);
+
+  main.innerHTML = `
+    <div class="submission-success-shell" style="margin-top:26px;">
+      <div class="card submission-success-card">
+        <div class="success-icon-circle" aria-hidden="true">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </div>
+        <h1 class="submission-success-title" style="font-size:24px;">谢谢你的评价！</h1>
+        <p class="submission-success-sub">评分已成功提交，你的反馈将匿名汇总给主讲人</p>
+
+        <div class="submission-meta-list">
+          <div class="submission-meta-row">
+            <span class="submission-meta-label">分享场次</span>
+            <span class="submission-meta-value">${esc(session.title)}</span>
+          </div>
+          <div class="submission-meta-row">
+            <span class="submission-meta-label">主讲人</span>
+            <span class="submission-meta-value">${esc(session.speaker_name)}</span>
+          </div>
+          <div class="submission-meta-row">
+            <span class="submission-meta-label">提交时间</span>
+            <span class="submission-meta-value">${esc(submittedAt)}</span>
+          </div>
+          ${
+            Number.isFinite(weightedTotal)
+              ? `<div class="submission-meta-row">
+                   <span class="submission-meta-label">本次加权总分</span>
+                   <span class="submission-meta-value"><span class="badge badge-collecting">${weightedTotal.toFixed(2)} / 10.00</span></span>
+                 </div>`
+              : ''
+          }
+        </div>
+
+        <div class="submission-actions" style="gap:10px;">
+          <button type="button" class="btn btn-primary btn-block" id="btn-view-my-submission">查看我填的结果</button>
+          <button type="button" class="btn btn-block" id="btn-edit-my-submission" ${closed ? 'disabled' : ''}>重新填写</button>
+          ${closed ? '<p class="submission-closed-note">该场次已截止，无法重新填写</p>' : ''}
+          <button type="button" class="btn btn-dark-outline btn-block" id="btn-back-home">回到主页</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  main.querySelector('#btn-view-my-submission')?.addEventListener('click', () => {
+    openMySubmissionModal(session, existing);
+  });
+
+  main.querySelector('#btn-edit-my-submission')?.addEventListener('click', () => {
+    if (closed) return;
+    state.editingSessionId = session.id;
+    state.justSubmittedSessionId = null;
+    state.draft = {
+      sessionId: session.id,
+      scores: { ...createEmptyScores(), ...(existing.scores || {}) },
+      tags: Array.isArray(existing.tags) ? [...existing.tags] : [],
+      strengths: existing.strengths || '',
+      suggestions: existing.suggestions || ''
+    };
+    renderRateView(main, session);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  });
+
+  main.querySelector('#btn-back-home')?.addEventListener('click', () => {
+    state.editingSessionId = null;
+    state.justSubmittedSessionId = null;
+    state.view = 'home';
+    render();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  });
 }
 
 function renderRateView(main, session) {
@@ -1558,6 +1928,12 @@ function renderRateView(main, session) {
   const existing = state.ratings.find(
     (r) => String(r.session_id) === String(session.id) && String(r.user_id) === String(state.user?.id)
   );
+
+  // 已提交过且未处于「修改评分」编辑状态时，展示清爽的「提交成功 / 已提交」页面
+  if (existing && !speakerBlocked && (closedBlocked || String(state.editingSessionId) !== String(session.id))) {
+    renderSubmissionSuccessView(main, session, existing);
+    return;
+  }
 
   const selectedCount = DIMENSIONS.filter(
     (d) => Number.isInteger(state.draft.scores[d.key]) && state.draft.scores[d.key] >= 1 && state.draft.scores[d.key] <= 10
@@ -1660,6 +2036,7 @@ function renderRateView(main, session) {
           ${currentWeighted !== null ? ` · 预览总分：<strong>${currentWeighted.toFixed(2)}</strong>` : ''}
         </div>
         <div class="toolbar-row">
+          ${existing ? '<button type="button" class="btn btn-sm btn-ghost" id="btn-cancel-edit">取消修改</button>' : ''}
           <button type="button" class="btn btn-sm btn-dark-outline" id="btn-clear-draft">清空重填</button>
           <button type="button" class="btn btn-primary" id="btn-submit-rating" ${state.submitting ? 'disabled' : ''}>
             ${state.submitting ? '提交中…' : existing ? '更新评分' : '提交评分'}
@@ -1722,6 +2099,11 @@ function renderRateView(main, session) {
     updateFooterStatus();
   });
 
+  main.querySelector('#btn-cancel-edit')?.addEventListener('click', () => {
+    state.editingSessionId = null;
+    renderRateView(main, session);
+  });
+
   main.querySelector('#btn-clear-draft')?.addEventListener('click', () => {
     clearDraft(session.id);
     state.draft = {
@@ -1780,11 +2162,22 @@ function renderRateView(main, session) {
         }
         persistSandboxState();
       } else {
-        await db.upsertRating(payload);
-        await refreshSupabaseData();
+        const saved = await db.upsertRating(payload);
+        const refreshed = await refreshSupabaseData({ silent: true });
+        if (!refreshed && saved) {
+          const idx = state.ratings.findIndex(
+            (r) => String(r.session_id) === String(session.id) && String(r.user_id) === String(state.user.id)
+          );
+          if (idx >= 0) state.ratings[idx] = saved;
+          else state.ratings.unshift(saved);
+        }
       }
       clearDraft(session.id);
-      showToast(existing ? '评分已成功更新！' : '评分已提交，感谢认真反馈！', 'success');
+      state.editingSessionId = null;
+      state.justSubmittedSessionId = session.id;
+      state.view = 'rate';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast(existing ? '评分已成功更新！' : '谢谢你的评价！评分已提交成功', 'success');
     } catch (err) {
       // 提交失败时保留本地草稿！
       saveDraft();
@@ -1799,7 +2192,8 @@ function renderRateView(main, session) {
 function renderAnalyticsView(main, session) {
   const sessionRatings = state.ratings.filter((r) => String(r.session_id) === String(session.id));
   const stats = computeSessionStats(session, sessionRatings, {
-    profileRoleById: getProfileRoleMap()
+    profileRoleById: getProfileRoleMap(),
+    profiles: state.profiles
   });
   const historical = computeHistoricalAverage(session.id, state.sessions, state.ratings);
   const delta =
@@ -2122,7 +2516,10 @@ function renderAdminView(main) {
         <tr>
           <td>
             <strong>${esc(s.title)}</strong>
-            <div class="muted" style="font-size:12px;">主讲人：${esc(s.speaker_name)} · ${esc(formatDateTime(s.scheduled_at))}</div>
+            <div class="muted" style="font-size:12px;">
+              主讲人：${esc(s.speaker_name)} · ${esc(formatDateTime(s.scheduled_at))}
+              ${getPapersForSession(s.id).length > 0 ? ` · <button type="button" class="auth-text-link" style="font-size:12px;padding:0;" data-admin-open-pdf="${esc(s.id)}">查看本场论文 PDF（${getPapersForSession(s.id).length}）</button>` : ''}
+            </div>
           </td>
           <td><span class="badge ${s.status === 'collecting' ? 'badge-collecting' : 'badge-closed'}">${s.status === 'collecting' ? '收分中' : '已截止'}</span></td>
           <td>${count} 份 ${locked ? '<span class="badge badge-warn">权重锁定</span>' : ''}</td>
@@ -2139,20 +2536,29 @@ function renderAdminView(main) {
   const memberRows = state.profiles
     .map((p) => {
       const isSelf = String(p.id) === String(state.user?.id);
+      const isRemoved = p.status === 'removed';
       const nextRole = p.role === 'leader' ? 'member' : 'leader';
       return `
-      <tr>
+      <tr style="${isRemoved ? 'opacity:0.75;' : ''}">
         <td>
           <strong>${esc(p.full_name)}</strong>
           ${isSelf ? '<span class="muted" style="font-size:12px;">（当前登录）</span>' : ''}
         </td>
         <td>${esc(p.student_no || '—')}</td>
-        <td><span class="role-pill ${p.role === 'leader' ? 'leader' : ''}">${p.role === 'leader' ? '组长' : '成员'}</span></td>
+        <td>
+          <span class="role-pill ${p.role === 'leader' ? 'leader' : ''}">${p.role === 'leader' ? '组长' : '成员'}</span>
+          ${isRemoved ? '<span class="badge badge-danger" style="margin-left:4px;">已移出</span>' : ''}
+        </td>
         <td style="white-space:nowrap;">
           ${
             isSelf
-              ? '<span class="muted" style="font-size:12px;">不可调整自身角色</span>'
-              : `<button type="button" class="btn btn-sm ${p.role === 'leader' ? 'btn-danger-outline' : 'btn-primary'}" data-change-role="${esc(p.id)}" data-next-role="${nextRole}">${p.role === 'leader' ? '设为组员' : '设为组长'}</button>`
+              ? '<span class="muted" style="font-size:12px;">不可调整或移出自己</span>'
+              : isRemoved
+                ? `<button type="button" class="btn btn-sm btn-primary" data-restore-member="${esc(p.id)}">恢复成员</button>`
+                : `
+                  <button type="button" class="btn btn-sm ${p.role === 'leader' ? 'btn-danger-outline' : 'btn-primary'}" data-change-role="${esc(p.id)}" data-next-role="${nextRole}">${p.role === 'leader' ? '设为组员' : '设为组长'}</button>
+                  <button type="button" class="btn btn-sm btn-ghost" style="color:var(--danger);margin-left:4px;" data-remove-member="${esc(p.id)}">移出小组</button>
+                `
           }
         </td>
       </tr>
@@ -2276,6 +2682,17 @@ function renderAdminView(main) {
     </div>
   `;
 
+  main.querySelectorAll('[data-admin-open-pdf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const linked = getPapersForSession(btn.dataset.adminOpenPdf);
+      if (linked.length === 1) {
+        openPaperPdf(linked[0]);
+      } else {
+        state.view = 'papers';
+        render();
+      }
+    });
+  });
   main.querySelector('#btn-new-session')?.addEventListener('click', () => openSessionEditorModal(null));
   main.querySelectorAll('[data-edit-session]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2362,6 +2779,80 @@ function renderAdminView(main) {
         showToast(`已将「${target.full_name}」${actionLabel}`, 'success');
       } catch (err) {
         showToast(err.message || '角色更新失败', 'error', 6500);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  main.querySelectorAll('[data-remove-member]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.removeMember;
+      if (String(targetId) === String(state.user?.id)) {
+        showToast('不允许移出当前登录账号', 'warn');
+        return;
+      }
+      const target = state.profiles.find((p) => String(p.id) === String(targetId));
+      if (!target) return;
+      openModal({
+        title: `移出成员：${target.full_name}`,
+        bodyHtml: `
+          <div class="alert alert-warn" style="font-size:13.5px;line-height:1.6;">
+            移出后对方将立即无法查看场次或提交评分，历史评分记录会保留，且随时可恢复。
+          </div>
+          <p class="muted" style="font-size:13px;margin:0 0 16px;">是否确认将「<strong>${esc(target.full_name)}</strong>」移出本小组？</p>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="btn btn-sm" id="rm-cancel">取消</button>
+            <button type="button" class="btn btn-sm btn-danger" id="rm-confirm">确认移出</button>
+          </div>
+        `,
+        onMount(dialog) {
+          dialog.querySelector('#rm-cancel')?.addEventListener('click', closeModal);
+          dialog.querySelector('#rm-confirm')?.addEventListener('click', async (e) => {
+            const confirmBtn = e.currentTarget;
+            confirmBtn.disabled = true;
+            try {
+              if (state.mode === 'sandbox') {
+                target.status = 'removed';
+                persistSandboxState();
+              } else {
+                await db.updateUserStatus(target.id, 'removed');
+                await refreshSupabaseData();
+              }
+              await recordAudit('member_removed', 'profile', target.id, { full_name: target.full_name });
+              closeModal();
+              render();
+              showToast(`已将「${target.full_name}」移出小组`, 'success');
+            } catch (err) {
+              showToast(err.message || '移出成员失败', 'error', 6500);
+            } finally {
+              confirmBtn.disabled = false;
+            }
+          });
+        }
+      });
+    });
+  });
+
+  main.querySelectorAll('[data-restore-member]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const targetId = btn.dataset.restoreMember;
+      const target = state.profiles.find((p) => String(p.id) === String(targetId));
+      if (!target) return;
+      btn.disabled = true;
+      try {
+        if (state.mode === 'sandbox') {
+          target.status = 'active';
+          persistSandboxState();
+        } else {
+          await db.updateUserStatus(target.id, 'active');
+          await refreshSupabaseData();
+        }
+        await recordAudit('member_restored', 'profile', target.id, { full_name: target.full_name });
+        render();
+        showToast(`已恢复成员「${target.full_name}」`, 'success');
+      } catch (err) {
+        showToast(err.message || '恢复成员失败', 'error', 6500);
       } finally {
         btn.disabled = false;
       }
@@ -2463,6 +2954,286 @@ function renderAdminView(main) {
 // 主渲染调度
 // ============================================================================
 
+function formatFileSize(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getPapersForSession(sessionId) {
+  if (!sessionId) return [];
+  return (state.papers || []).filter((paper) => String(paper.session_id) === String(sessionId));
+}
+
+async function openPaperPdf(paper) {
+  if (!paper) return;
+  if (state.mode === 'sandbox') {
+    showToast('仅本地演示模式，无法真实保存或预览 PDF（云端模式自动生成 5 分钟签名链接）', 'warn', 6500);
+    return;
+  }
+  try {
+    const signedUrl = await db.createSignedPaperUrl(paper.file_path, 300);
+    window.open(signedUrl, '_blank', 'noopener,noreferrer');
+  } catch (err) {
+    showToast(err.message || '获取 PDF 链接失败', 'error', 6500);
+  }
+}
+
+function openUploadPaperModal(defaultSessionId = '') {
+  const sessionOptions = state.sessions
+    .map(
+      (s) =>
+        `<option value="${esc(s.id)}" ${String(defaultSessionId) === String(s.id) ? 'selected' : ''}>${esc(s.title)}（${esc(s.speaker_name)}）</option>`
+    )
+    .join('');
+
+  openModal({
+    title: '上传论文 PDF',
+    wide: true,
+    bodyHtml: `
+      <form id="upload-paper-form">
+        ${state.mode === 'sandbox' ? '<div class="alert alert-warn" style="font-size:12.5px;">仅本地演示模式，无法真实保存 PDF 至云端。</div>' : ''}
+        <div class="field">
+          <label for="up-title">论文标题 *</label>
+          <input id="up-title" class="input" required maxlength="160" placeholder="例如：Attention Is All You Need" />
+        </div>
+        <div class="field">
+          <label for="up-file">选择 PDF 文件（仅 .pdf，最大 20 MB）*</label>
+          <input id="up-file" class="input" type="file" accept=".pdf,application/pdf" required />
+        </div>
+        <div class="field">
+          <label for="up-session">关联分享场次（选填）</label>
+          <select id="up-session" class="select">
+            <option value="">暂不绑定场次</option>
+            ${sessionOptions}
+          </select>
+        </div>
+        <div class="field">
+          <label for="up-notes">备注（选填）</label>
+          <textarea id="up-notes" class="textarea" rows="2" maxlength="300" placeholder="例如：重点阅读第 3 节方法推导与消融实验"></textarea>
+        </div>
+        <div class="toolbar-row" style="justify-content:flex-end;margin-top:14px;">
+          <button type="button" class="btn btn-sm" id="up-cancel">取消</button>
+          <button type="submit" class="btn btn-primary btn-sm">上传并入库</button>
+        </div>
+      </form>
+    `,
+    onMount(dialog) {
+      const fileEl = dialog.querySelector('#up-file');
+      const titleEl = dialog.querySelector('#up-title');
+      fileEl?.addEventListener('change', () => {
+        const f = fileEl.files?.[0];
+        if (f && !titleEl.value.trim()) {
+          titleEl.value = f.name.replace(/\.pdf$/i, '');
+        }
+      });
+      dialog.querySelector('#up-cancel')?.addEventListener('click', closeModal);
+      dialog.querySelector('#upload-paper-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const file = fileEl?.files?.[0];
+        const title = titleEl.value.trim();
+        const sessionId = dialog.querySelector('#up-session').value || null;
+        const notes = dialog.querySelector('#up-notes').value.trim();
+        const submitBtn = e.target.querySelector('button[type="submit"]');
+
+        try {
+          validatePaperFile(file);
+        } catch (err) {
+          showToast(err.message, 'error', 6000);
+          return;
+        }
+        if (!title) {
+          showToast('请填写论文标题', 'error');
+          return;
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = '上传中…';
+        try {
+          if (state.mode === 'sandbox') {
+            state.papers.unshift({
+              id: genId(),
+              title,
+              session_id: sessionId,
+              uploader_id: state.user.id,
+              file_path: `sandbox/${genId()}.pdf`,
+              file_name: file.name,
+              file_size: file.size,
+              mime_type: 'application/pdf',
+              notes,
+              created_at: new Date().toISOString()
+            });
+            persistSandboxState();
+            closeModal();
+            render();
+            showToast('已添加至本地演示列表（仅本地演示模式，无法真实保存 PDF 至云端）', 'warn', 6500);
+            return;
+          }
+
+          const filePath = await db.uploadPaperFile(file, state.user.id);
+          await db.createPaperRecord({
+            title,
+            session_id: sessionId,
+            uploader_id: state.user.id,
+            file_path: filePath,
+            file_name: file.name,
+            file_size: file.size,
+            mime_type: 'application/pdf',
+            notes
+          });
+          await refreshSupabaseData();
+          closeModal();
+          render();
+          showToast('论文 PDF 已上传并存入资料库', 'success');
+        } catch (err) {
+          showToast(err.message || '上传失败', 'error', 6500);
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = '上传并入库';
+        }
+      });
+    }
+  });
+}
+
+function renderPapersView(main) {
+  const sessionMap = new Map(state.sessions.map((s) => [String(s.id), s]));
+  const cards = (state.papers || [])
+    .map((paper) => {
+      const linked = paper.session_id ? sessionMap.get(String(paper.session_id)) : null;
+      const canManage = isLeader() || String(paper.uploader_id) === String(state.user?.id);
+      const uploaderName = getProfileName(paper.uploader_id);
+      const sessionOptions = state.sessions
+        .map(
+          (s) =>
+            `<option value="${esc(s.id)}" ${String(paper.session_id) === String(s.id) ? 'selected' : ''}>${esc(s.title)}</option>`
+        )
+        .join('');
+
+      return `
+        <article class="paper-card">
+          <div class="paper-card-main">
+            <h3 class="paper-card-title">${esc(paper.title)}</h3>
+            <div class="paper-card-meta">
+              <span>${esc(paper.file_name)}</span>
+              <span>${esc(formatFileSize(paper.file_size))}</span>
+              <span>上传者：${esc(uploaderName === '未知成员' ? '组内成员' : uploaderName)}</span>
+              <span>${esc(formatDateTime(paper.created_at))}</span>
+              ${
+                linked
+                  ? `<span class="badge badge-collecting">已绑定：${esc(linked.title)}</span>`
+                  : `<span class="badge badge-closed">未绑定场次</span>`
+              }
+            </div>
+            ${paper.notes ? `<p class="paper-card-notes">${esc(paper.notes)}</p>` : ''}
+          </div>
+          <div class="paper-card-actions">
+            ${
+              isLeader()
+                ? `<select class="select" style="font-size:12.5px;padding:6px 8px;max-width:190px;" data-bind-paper-session="${esc(paper.id)}" aria-label="绑定场次">
+                    <option value="">未绑定场次</option>
+                    ${sessionOptions}
+                  </select>`
+                : ''
+            }
+            <button type="button" class="btn btn-sm btn-primary" data-open-paper="${esc(paper.id)}">查看 / 下载 PDF</button>
+            ${canManage ? `<button type="button" class="btn btn-sm btn-ghost" style="color:var(--danger);" data-delete-paper="${esc(paper.id)}">删除</button>` : ''}
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  main.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">论文资料库</h2>
+          <p class="card-subtitle">单次上传、零重复存储：关联场次的 PDF 会同步显示在对应场次评分页；仅支持私有受控链接预览下载（≤ 20 MB）。</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-upload-paper">+ 上传论文 PDF</button>
+      </div>
+      <div class="paper-list">
+        ${cards || '<p class="empty-state">资料库暂无 PDF，点击右上角「+ 上传论文 PDF」添加第一篇论文。</p>'}
+      </div>
+    </div>
+  `;
+
+  main.querySelector('#btn-upload-paper')?.addEventListener('click', () => openUploadPaperModal(''));
+
+  main.querySelectorAll('[data-open-paper]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const paper = state.papers.find((x) => String(x.id) === btn.dataset.openPaper);
+      if (paper) openPaperPdf(paper);
+    });
+  });
+
+  main.querySelectorAll('[data-bind-paper-session]').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      const paperId = sel.dataset.bindPaperSession;
+      const nextSessionId = sel.value || null;
+      const paper = state.papers.find((x) => String(x.id) === String(paperId));
+      if (!paper) return;
+      try {
+        if (state.mode === 'sandbox') {
+          paper.session_id = nextSessionId;
+          persistSandboxState();
+        } else {
+          await db.updatePaperSession(paperId, nextSessionId);
+          await refreshSupabaseData();
+        }
+        render();
+        showToast(nextSessionId ? '已绑定到指定场次' : '已取消场次绑定', 'success');
+      } catch (err) {
+        showToast(err.message || '绑定场次失败', 'error', 6000);
+      }
+    });
+  });
+
+  main.querySelectorAll('[data-delete-paper]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const paper = state.papers.find((x) => String(x.id) === btn.dataset.deletePaper);
+      if (!paper) return;
+      openModal({
+        title: '确认删除论文 PDF',
+        bodyHtml: `
+          <div class="alert alert-warn" style="font-size:13.5px;">
+            将永久删除「<strong>${esc(paper.title)}</strong>」（${esc(paper.file_name)}）及云端 PDF 文件，此操作不可撤销。
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+            <button type="button" class="btn btn-sm" id="dp-cancel">取消</button>
+            <button type="button" class="btn btn-sm btn-danger" id="dp-confirm">确认删除</button>
+          </div>
+        `,
+        onMount(dialog) {
+          dialog.querySelector('#dp-cancel')?.addEventListener('click', closeModal);
+          dialog.querySelector('#dp-confirm')?.addEventListener('click', async (e) => {
+            const confirmBtn = e.currentTarget;
+            confirmBtn.disabled = true;
+            try {
+              if (state.mode === 'sandbox') {
+                state.papers = state.papers.filter((x) => String(x.id) !== String(paper.id));
+                persistSandboxState();
+              } else {
+                await db.deletePaper(paper.id, paper.file_path);
+                await refreshSupabaseData();
+              }
+              closeModal();
+              render();
+              showToast('已删除论文 PDF', 'success');
+            } catch (err) {
+              showToast(err.message || '删除失败', 'error', 6500);
+            } finally {
+              confirmBtn.disabled = false;
+            }
+          });
+        }
+      });
+    });
+  });
+}
+
 function render() {
   renderSetupBanner();
   renderHeader();
@@ -2472,6 +3243,53 @@ function render() {
 
   if (!state.user || !state.profile) {
     renderAuthView(main);
+    return;
+  }
+
+  if (isRemovedUser()) {
+    stopLivePolling();
+    main.innerHTML = `
+      <div class="auth-shell">
+        <div class="card" style="text-align:center;padding:34px 24px;">
+          <div class="alert alert-danger" style="font-size:14.5px;margin-bottom:20px;">
+            该账号已被组长移出本小组，无法查看场次或提交评分
+          </div>
+          <button type="button" class="btn btn-primary btn-block" id="removed-logout-btn">退出登录</button>
+        </div>
+      </div>
+    `;
+    main.querySelector('#removed-logout-btn')?.addEventListener('click', async () => {
+      if (state.mode === 'sandbox') {
+        exitSandboxMode();
+        return;
+      }
+      try {
+        await auth.signOut();
+      } catch {
+        clearSession();
+      }
+      state.user = null;
+      state.profile = null;
+      state.profiles = [];
+      state.sessions = [];
+      state.ratings = [];
+      state.inviteCodes = [];
+      state.auditLogs = [];
+      render();
+      showToast('已安全退出登录', 'success');
+    });
+    return;
+  }
+
+  if (state.view === 'home') {
+    stopLivePolling();
+    renderHomeView(main);
+    return;
+  }
+
+  if (state.view === 'papers') {
+    stopLivePolling();
+    renderPapersView(main);
     return;
   }
 

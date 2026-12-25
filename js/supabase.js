@@ -44,6 +44,18 @@ function extractErrorMessage(body, status) {
   if (lower.includes('invalid login credentials')) return '邮箱或密码不正确';
   if (lower.includes('email not confirmed')) return '邮箱尚未验证，请先前往收件箱点击确认链接';
   if (lower.includes('user already registered')) return '该邮箱已注册，请直接登录';
+  if (status === 429 || lower.includes('rate limit') || lower.includes('over_email_send_rate_limit')) {
+    return '邮件发送或请求过于频繁（HTTP 429，已达 Supabase 频率上限），请稍后重试';
+  }
+  if (lower.includes('database error saving new user')) {
+    return '邀请码校验未通过或账号创建失败：请核对邀请码是否正确/未停用/未用完，且姓名不少于 2 字';
+  }
+  if (lower.includes('password should be at least') || lower.includes('weak password')) {
+    return '密码长度或强度不足（至少 8 位字符）';
+  }
+  if (lower.includes('unable to validate email') || lower.includes('invalid email')) {
+    return '邮箱格式不正确，请重新输入';
+  }
   if (lower.includes('invite_code') || lower.includes('邀请码')) return String(raw);
   if (lower.includes('prevent_governance_change') || lower.includes('prevent_weight_change') || lower.includes('weights are locked')) {
     return '该场次已有评分记录，权重、主讲人与应评名单均已锁定不可修改';
@@ -254,9 +266,14 @@ export const auth = {
       }
     });
 
-    if (res?.access_token) {
-      cachedSession = res;
-      writeStoredSession(res);
+    const sessionObj = res?.access_token
+      ? res
+      : res?.session?.access_token
+        ? { ...res.session, user: res.session.user || res.user }
+        : null;
+    if (sessionObj) {
+      cachedSession = sessionObj;
+      writeStoredSession(sessionObj);
     }
     return res;
   },
@@ -348,14 +365,14 @@ export const db = {
   // --- Profiles ---
   async getMyProfile(userId) {
     const rows = await request(
-      `/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=id,full_name,student_no,role,created_at`
+      `/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=id,full_name,student_no,role,status,created_at`
     );
     return Array.isArray(rows) ? rows[0] || null : null;
   },
 
   async listProfiles() {
     return request(
-      '/rest/v1/profiles?select=id,full_name,student_no,role,created_at&order=created_at.asc'
+      '/rest/v1/profiles?select=id,full_name,student_no,role,status,created_at&order=created_at.asc'
     );
   },
 
@@ -376,6 +393,15 @@ export const db = {
       method: 'PATCH',
       headers: { Prefer: 'return=representation' },
       body: { role }
+    });
+    return Array.isArray(rows) ? rows[0] || null : null;
+  },
+
+  async updateUserStatus(userId, status) {
+    const rows = await request(`/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: { status }
     });
     return Array.isArray(rows) ? rows[0] || null : null;
   },
@@ -465,6 +491,111 @@ export const db = {
     return Array.isArray(rows) ? rows[0] || null : null;
   },
 
+  // --- Papers & Storage (Private bucket: papers) ---
+  async listPapers() {
+    return request('/rest/v1/papers?select=*&order=created_at.desc');
+  },
+
+  async uploadPaperFile(file, userId) {
+    ensureConfigured();
+    validatePaperFile(file);
+    if (!userId) {
+      throw new SupabaseError('缺少上传者身份信息，请重新登录', { code: 'USER_REQUIRED' });
+    }
+    const token = await getValidAccessToken();
+    const baseUrl = getNormalizedSupabaseUrl();
+    const filePath = `${userId}/${makeUuid()}.pdf`;
+
+    let response;
+    try {
+      response = await fetch(`${baseUrl}/storage/v1/object/papers/${encodeStoragePath(filePath)}`, {
+        method: 'POST',
+        headers: {
+          apikey: CONFIG.SUPABASE_ANON_KEY.trim(),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          'Content-Type': 'application/pdf',
+          'x-upsert': 'false'
+        },
+        body: file
+      });
+    } catch (err) {
+      throw new SupabaseError(`上传 PDF 失败，请检查网络连接：${err.message}`, {
+        code: 'STORAGE_UPLOAD_ERROR'
+      });
+    }
+
+    const parsed = await safeParseJson(response);
+    if (!response.ok) {
+      throw new SupabaseError(extractErrorMessage(parsed, response.status), {
+        status: response.status,
+        code: parsed?.code || 'STORAGE_UPLOAD_FAILED'
+      });
+    }
+    return filePath;
+  },
+
+  async createPaperRecord(payload) {
+    const rows = await request('/rest/v1/papers', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: payload
+    });
+    return Array.isArray(rows) ? rows[0] || null : null;
+  },
+
+  async updatePaperSession(paperId, sessionId) {
+    const rows = await request(`/rest/v1/papers?id=eq.${encodeURIComponent(paperId)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: { session_id: sessionId || null }
+    });
+    return Array.isArray(rows) ? rows[0] || null : null;
+  },
+
+  async deletePaper(paperId, filePath) {
+    ensureConfigured();
+    const token = await getValidAccessToken();
+    const baseUrl = getNormalizedSupabaseUrl();
+    if (filePath) {
+      const storageRes = await fetch(
+        `${baseUrl}/storage/v1/object/papers/${encodeStoragePath(filePath)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            apikey: CONFIG.SUPABASE_ANON_KEY.trim(),
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          }
+        }
+      );
+      if (!storageRes.ok && storageRes.status !== 404) {
+        const parsed = await safeParseJson(storageRes);
+        throw new SupabaseError(extractErrorMessage(parsed, storageRes.status), {
+          status: storageRes.status,
+          code: 'STORAGE_DELETE_FAILED'
+        });
+      }
+    }
+    await request(`/rest/v1/papers?id=eq.${encodeURIComponent(paperId)}`, {
+      method: 'DELETE',
+      headers: { Prefer: 'return=minimal' }
+    });
+  },
+
+  async createSignedPaperUrl(filePath, expiresIn = 300) {
+    const data = await request(`/storage/v1/object/sign/papers/${encodeStoragePath(filePath)}`, {
+      method: 'POST',
+      body: { expiresIn }
+    });
+    const signedPath = data?.signedURL || data?.signedUrl || '';
+    if (!signedPath) {
+      throw new SupabaseError('未能获取 PDF 临时访问链接，请确认 Storage 策略已配置', {
+        code: 'SIGNED_URL_MISSING'
+      });
+    }
+    if (/^https?:\/\//i.test(signedPath)) return signedPath;
+    return `${getNormalizedSupabaseUrl()}/storage/v1${signedPath}`;
+  },
+
   // --- Audit Logs (Leader SELECT) ---
   async listAuditLogs(limit = 50) {
     return request(
@@ -480,3 +611,56 @@ export const db = {
     });
   }
 };
+
+// ============================================================================
+// Paper Library & Supabase Storage Helpers (Private bucket: papers, max 20 MB)
+// ============================================================================
+
+export const MAX_PAPER_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
+
+/**
+ * 客户端上传前校验 PDF 文件格式与大小
+ * @param {File} file
+ */
+export function validatePaperFile(file) {
+  if (!file) {
+    throw new SupabaseError('请先选择一个 PDF 文件', { code: 'PAPER_FILE_REQUIRED' });
+  }
+  const name = String(file.name || '').toLowerCase();
+  const mime = String(file.type || '').toLowerCase();
+  if (!name.endsWith('.pdf') && mime !== 'application/pdf') {
+    throw new SupabaseError('仅支持上传 PDF 文件（.pdf）', { code: 'INVALID_FILE_TYPE' });
+  }
+  if (mime && mime !== 'application/pdf') {
+    throw new SupabaseError('文件 MIME 类型不是 application/pdf，请确认选择的是标准 PDF 文件', {
+      code: 'INVALID_MIME_TYPE'
+    });
+  }
+  if (!file.size || file.size <= 0) {
+    throw new SupabaseError('所选文件为空，无法上传', { code: 'EMPTY_FILE' });
+  }
+  if (file.size > MAX_PAPER_FILE_BYTES) {
+    const mb = (file.size / (1024 * 1024)).toFixed(1);
+    throw new SupabaseError(`文件大小 ${mb} MB 超过 20 MB 上限，请压缩后再上传`, {
+      code: 'FILE_TOO_LARGE'
+    });
+  }
+}
+
+function makeUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function encodeStoragePath(filePath) {
+  return String(filePath || '')
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
