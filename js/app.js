@@ -31,9 +31,9 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=20';
+} from './charts.js?v=21';
 import { renderQrSvg } from './qr.js';
-import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=20';
+import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=21';
 
 // ============================================================================
 // 状态管理
@@ -1402,7 +1402,6 @@ function renderHeader() {
     ? []
     : [
         { id: 'home', label: '主页' },
-        { id: 'rate', label: '提交评分' },
         { id: 'papers', label: '论文资料库' },
         { id: 'analytics', label: isLeader() ? '统计与实名总览' : '提交状态与隐私说明' }
       ];
@@ -1411,14 +1410,16 @@ function renderHeader() {
   }
 
   navEl.innerHTML = tabs
-    .map(
-      (t) =>
-        `<button type="button" class="nav-btn ${state.view === t.id ? 'active' : ''}" data-nav="${t.id}">${esc(t.label)}</button>`
-    )
+    .map((t) => {
+      const isActive = state.view === t.id || (t.id === 'home' && state.view === 'rate');
+      return `<button type="button" class="nav-btn ${isActive ? 'active' : ''}" data-nav="${t.id}">${esc(t.label)}</button>`;
+    })
     .join('');
 
   navEl.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      state.justSubmittedSessionId = null;
+      state.editingSessionId = null;
       state.view = btn.dataset.nav;
       render();
       if (state.view === 'admin' && isLeader() && state.mode === 'supabase' && !state.adminDataLoaded) {
@@ -1950,15 +1951,20 @@ function renderHomeView(main) {
     })
     .join('');
 
+  const collectingCount = state.sessions.filter((s) => s.status === 'collecting').length;
   main.innerHTML = `
     <div class="card">
-      <div class="card-header">
+      <div class="home-hero">
         <div>
+          <div class="home-hero-pills">
+            <span class="badge badge-info">共 ${state.sessions.length} 场</span>
+            <span class="badge badge-collecting">收分中 ${collectingCount} 场</span>
+          </div>
           <h2 class="card-title">论文分享主页</h2>
           <p class="card-subtitle">${
             leader
-              ? `共 ${state.sessions.length} 场分享 · 可在此直接新建、编辑、截止或删除场次；已有评分的场次自动锁定权重`
-              : `共 ${state.sessions.length} 场分享 · 点击任意场次即可评分、查看已提交记录或下载对应论文 PDF`
+              ? `点击任意场次即可评分或查看详情；可在此直接新建、编辑、截止或删除场次，已有评分自动锁定权重`
+              : `点击任意场次即可进入评分、修改已提交评价或查看对应论文 PDF`
           }</p>
         </div>
         ${leader ? '<button type="button" class="btn btn-primary btn-sm" id="btn-new-session">+ 新建场次</button>' : ''}
@@ -2144,8 +2150,8 @@ function renderRateView(main, session) {
     (r) => String(r.session_id) === String(session.id) && String(r.user_id) === String(state.user?.id)
   );
 
-  // 已提交过且未处于「修改评分」编辑状态时，展示清爽的「提交成功 / 已提交」页面
-  if (existing && !speakerBlocked && (closedBlocked || String(state.editingSessionId) !== String(session.id))) {
+  // 仅在刚完成本次提交时展示「谢谢你的评价！」成功页；从主页重新进入则直接打开评分表单（可查看或修改）
+  if (existing && !speakerBlocked && String(state.justSubmittedSessionId) === String(session.id)) {
     renderSubmissionSuccessView(main, session, existing);
     return;
   }
@@ -2204,6 +2210,9 @@ function renderRateView(main, session) {
   }).join('');
 
   main.innerHTML = `
+    <div class="rate-back-row">
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-rate-back-home">← 返回主页</button>
+    </div>
     ${renderSessionBar(session)}
 
     ${speakerBlocked ? `<div class="alert alert-danger"><strong>已阻止自评：</strong>您是本场分享的主讲人，系统与数据库 RLS 均禁止为自己评分。</div>` : ''}
@@ -2262,6 +2271,13 @@ function renderRateView(main, session) {
     }
   `;
 
+  main.querySelector('#btn-rate-back-home')?.addEventListener('click', () => {
+    state.editingSessionId = null;
+    state.justSubmittedSessionId = null;
+    state.view = 'home';
+    render();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  });
   attachSessionBarEvents(main, session);
 
   if (readOnly) return;
