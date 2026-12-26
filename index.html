@@ -3,24 +3,32 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f172a" />
-  <meta name="description" content="高校课题组论文分享评分系统：邀请制实名认证、Supabase RLS 组长可见权限控制、脱敏打乱主讲人反馈单与统计分析。" />
+  <meta name="theme-color" content="#fafaf9" />
+  <meta name="description" content="实验室论文分享评分与匿名反馈工具，支持扫码评分、统计分析与 Excel 导出。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232b4570'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='17' font-family='Georgia,serif' font-weight='700' fill='%23fafaf9'%3E%E8%AF%84%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://gkyzeasbtasilsqvfkyv.supabase.co" crossorigin />
-  <title>论文分享评分系统 · Paper Review Pro</title>
-  <link rel="stylesheet" href="./css/styles.css?v=21" />
+  <title>论文分享评分系统</title>
+  <link rel="stylesheet" href="./css/styles.css?v=22" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳至主内容</a>
 
-  <div id="setup-banner" class="setup-banner hidden" role="region" aria-label="系统配置提示"></div>
+  <div id="setup-banner" class="setup-banner hidden" role="region" aria-label="系统提示"></div>
 
   <header id="app-header" class="app-header">
     <div class="header-inner">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">PR</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="8" y1="13" x2="16" y2="13"></line>
+            <line x1="8" y1="17" x2="13" y2="17"></line>
+          </svg>
+        </div>
         <div class="brand-text">
           <strong class="brand-title">论文分享评分系统</strong>
-          <span class="brand-sub" id="mode-indicator">初始化中…</span>
+          <span class="brand-sub" id="mode-indicator">实验室内部匿名互评</span>
         </div>
       </div>
 
@@ -31,18 +39,29 @@
   </header>
 
   <main id="main-content" class="main-content" tabindex="-1">
-    <div class="boot-card" aria-live="polite">
-      <div class="spinner" aria-hidden="true"></div>
-      <p>正在加载论文分享评分系统…</p>
+    <div class="skeleton-shell" aria-live="polite" aria-label="正在加载页面">
+      <div class="skeleton-hero">
+        <div class="skeleton-line sm" style="width:120px;"></div>
+        <div class="skeleton-line lg" style="width:220px;"></div>
+        <div class="skeleton-line md" style="width:65%;"></div>
+      </div>
+      <div class="skeleton-card">
+        <div class="skeleton-line md" style="width:45%;"></div>
+        <div class="skeleton-line sm" style="width:72%;"></div>
+      </div>
+      <div class="skeleton-card">
+        <div class="skeleton-line md" style="width:38%;"></div>
+        <div class="skeleton-line sm" style="width:60%;"></div>
+      </div>
     </div>
   </main>
 
   <footer class="app-footer">
     <div class="footer-inner">
       <p class="privacy-footnote">
-        隐私说明：本系统采用「对主讲人及其他成员匿名，对组长实名核对」模式；导出的主讲人反馈单会自动打乱顺序并移除姓名、时间与提交序号。
+        对主讲人及其他成员匿名，仅组长可实名核对与导出；反馈单导出时自动打乱顺序并隐藏姓名与提交时间。
       </p>
-      <p class="version-footnote">Paper Review System Pro · Vanilla ES Modules + Supabase RLS</p>
+      <p class="version-footnote">v2.2 · 对主讲人及其他成员匿名，仅组长可实名核对与导出</p>
     </div>
   </footer>
 
@@ -55,6 +74,6 @@
     </div>
   </noscript>
 
-  <script type="module" src="./js/app.js?v=21"></script>
+  <script type="module" src="./js/app.js?v=22"></script>
 </body>
 </html>
