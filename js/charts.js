@@ -81,10 +81,10 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
           .map((d, i) => {
             if (d.avg === null) return '';
             const [x, y] = pointAt(i, d.avg);
-            return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#2563eb" stroke="#ffffff" stroke-width="1.5" />`;
+            return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#2b4570" stroke="#ffffff" stroke-width="1.5" />`;
           })
           .join('');
-        return `<polygon points="${pts}" fill="rgba(37,99,235,0.18)" stroke="#2563eb" stroke-width="2" />${dots}`;
+        return `<polygon points="${pts}" fill="rgba(43,69,112,0.16)" stroke="#2b4570" stroke-width="2" />${dots}`;
       })()
     : '';
 
@@ -135,7 +135,7 @@ export function renderDistributionChartSvg(distribution, total) {
   const barGap = 18;
   const barW = (chartW - barGap * (distribution.length - 1)) / distribution.length;
 
-  const palette = ['#ef4444', '#f59e0b', '#3b82f6', '#10b981'];
+  const palette = ['#b94a48', '#b45309', '#5b7298', '#3f7a5c'];
 
   const bars = distribution
     .map((bucket, idx) => {

@@ -31,9 +31,9 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=21';
+} from './charts.js?v=22';
 import { renderQrSvg } from './qr.js';
-import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=21';
+import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=22';
 
 // ============================================================================
 // 状态管理
@@ -122,7 +122,7 @@ function genId() {
 /**
  * 弹出可见 Toast（error / warn / success / info）
  */
-function showToast(message, type = 'info', durationMs = 4500) {
+function showToast(message, type = 'info', durationMs = null) {
   const container = document.getElementById('toast-container');
   if (!container) return;
   const toast = document.createElement('div');
@@ -137,8 +137,10 @@ function showToast(message, type = 'info', durationMs = 4500) {
   };
   toast.querySelector('.toast-close').addEventListener('click', close);
   container.appendChild(toast);
-  if (durationMs > 0) {
-    setTimeout(close, durationMs);
+  const resolvedDuration =
+    durationMs !== null ? durationMs : type === 'error' ? 0 : 3500;
+  if (resolvedDuration > 0) {
+    setTimeout(close, resolvedDuration);
   }
 }
 
@@ -337,10 +339,10 @@ function createInitialSandboxData() {
       }
     ],
     inviteCodes: [
-      { code: 'DEMO-2026', role: 'member', max_uses: 30, used_count: 4, expires_at: null, active: true, note: '沙盒示例邀请码', created_at: '2026-12-01T08:00:00Z' }
+      { code: 'DEMO-2026', role: 'member', max_uses: 30, used_count: 4, expires_at: null, active: true, note: '示例邀请码', created_at: '2026-12-01T08:00:00Z' }
     ],
     auditLogs: [
-      { id: 1, actor_id: leaderId, action: 'SANDBOX_INIT', target_type: 'system', target_id: 'local', detail: { note: '进入仅本地体验沙盒（无云端持久化）' }, created_at: '2026-12-24T08:00:00Z' }
+      { id: 1, actor_id: leaderId, action: 'SANDBOX_INIT', target_type: 'system', target_id: 'local', detail: { note: '进入本地预览模式' }, created_at: '2026-12-24T08:00:00Z' }
     ],
     papers: []
   };
@@ -355,7 +357,7 @@ function loadSandboxState() {
         return parsed;
       }
     } catch (err) {
-      showToast(`本地沙盒数据损坏，已重新初始化：${err.message}`, 'warn');
+      showToast(`本地预览数据异常，已重新初始化：${err.message}`, 'warn');
     }
   }
   const initial = createInitialSandboxData();
@@ -396,7 +398,7 @@ function enterSandboxMode(role = 'leader') {
   state.view = 'rate';
   loadDraftForSession(getActiveSession());
   render();
-  showToast('已进入「仅本地体验（无云端）」沙盒模式，所有修改仅保存在当前浏览器', 'warn', 5000);
+  showToast('已进入本地预览模式，所有修改仅保存在当前浏览器', 'warn', 5000);
 }
 
 function exitSandboxMode() {
@@ -1028,16 +1030,19 @@ function openSessionEditorModal(existingSession = null) {
     .join('');
 
   const expectedIds = new Set((existingSession?.expected_voter_ids || []).map(String));
+  const initialSpeakerId = String(existingSession?.speaker_user_id || '');
   const voterChecks = state.profiles
     .filter((p) => p.status !== 'removed' || (isEdit && expectedIds.has(String(p.id))))
-    .map(
-      (p) => `
-      <label style="display:inline-flex;align-items:center;gap:5px;margin-right:12px;font-size:13px;">
-        <input type="checkbox" name="expected_voter" value="${esc(p.id)}" ${(!isEdit && p.status !== 'removed') || (isEdit && expectedIds.has(String(p.id))) ? 'checked' : ''} ${locked ? 'disabled' : ''} />
-        ${esc(p.full_name)}${p.status === 'removed' ? '<span class="muted">（已移出）</span>' : ''}
+    .map((p) => {
+      const isSpk = initialSpeakerId !== '' && initialSpeakerId === String(p.id);
+      const isChecked = !isSpk && ((!isEdit && p.status !== 'removed') || (isEdit && expectedIds.has(String(p.id))));
+      return `
+      <label data-voter-label="${esc(p.id)}" style="display:inline-flex;align-items:center;gap:5px;margin-right:12px;margin-bottom:4px;font-size:13px;">
+        <input type="checkbox" name="expected_voter" value="${esc(p.id)}" ${isChecked ? 'checked' : ''} ${locked || isSpk ? 'disabled' : ''} />
+        <span>${esc(p.full_name)}</span>${p.status === 'removed' ? '<span class="muted">（已移出）</span>' : ''}<span class="muted speaker-auto-tag" ${isSpk ? '' : 'hidden'}>（主讲）</span>
       </label>
-    `
-    )
+    `;
+    })
     .join('');
 
   const weightInputs = DIMENSIONS.map(
@@ -1129,6 +1134,31 @@ function openSessionEditorModal(existingSession = null) {
     `,
     onMount(dialog) {
       const form = dialog.querySelector('#session-editor-form');
+      const speakerSelect = dialog.querySelector('#se-speaker-uid');
+      let prevSpeakerId = String(existingSession?.speaker_user_id || '');
+      const syncSpeakerVoterExclusion = () => {
+        if (locked || !speakerSelect) return;
+        const currentSpeakerId = String(speakerSelect.value || '');
+        dialog.querySelectorAll('input[name="expected_voter"]').forEach((cb) => {
+          const id = String(cb.value);
+          const label = cb.closest('[data-voter-label]');
+          const tag = label?.querySelector('.speaker-auto-tag');
+          if (currentSpeakerId && id === currentSpeakerId) {
+            cb.checked = false;
+            cb.disabled = true;
+            if (tag) tag.hidden = false;
+          } else {
+            cb.disabled = false;
+            if (tag) tag.hidden = true;
+            if (prevSpeakerId && id === prevSpeakerId && currentSpeakerId !== prevSpeakerId) {
+              cb.checked = !isEdit;
+            }
+          }
+        });
+        prevSpeakerId = currentSpeakerId;
+      };
+      speakerSelect?.addEventListener('change', syncSpeakerVoterExclusion);
+      syncSpeakerVoterExclusion();
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const title = dialog.querySelector('#se-title').value.trim();
@@ -1137,7 +1167,7 @@ function openSessionEditorModal(existingSession = null) {
           ? existingSession.speaker_user_id
           : (dialog.querySelector('#se-speaker-uid').value || '');
         if (!speaker_user_id) {
-          showToast('必须绑定主讲人账号，以防止数据库层自评漏洞', 'error');
+          showToast('请选择主讲人账号，避免主讲人误评自己', 'error');
           return;
         }
         const rawScheduled = dialog.querySelector('#se-scheduled-at').value;
@@ -1274,10 +1304,10 @@ function openSessionEditorModal(existingSession = null) {
 
 function openSandboxResetModal() {
   openModal({
-    title: '重置本地沙盒数据',
+    title: '重置本地预览数据',
     bodyHtml: `
       <div class="alert alert-danger">
-        此操作仅在「本地体验沙盒」可用，将清空您当前浏览器里的沙盒场次、评分与草稿，并恢复初始演示数据。云端生产数据绝不会受此影响。
+        此操作仅在本地预览模式可用，将清空当前浏览器里的演示场次、评分与草稿。正式数据不会受影响。
       </div>
       <div class="field">
         <label for="reset-confirm-input">请输入 <code>RESET</code> 确认重置：</label>
@@ -1285,7 +1315,7 @@ function openSandboxResetModal() {
       </div>
       <div class="toolbar-row" style="justify-content:flex-end;">
         <button type="button" class="btn" data-modal-close>取消</button>
-        <button type="button" class="btn btn-danger" id="confirm-reset-btn" disabled>确认重置沙盒</button>
+        <button type="button" class="btn btn-danger" id="confirm-reset-btn" disabled>确认重置</button>
       </div>
     `,
     onMount(dialog) {
@@ -1299,7 +1329,7 @@ function openSandboxResetModal() {
         safeStorageRemove(CONFIG.SANDBOX_STORAGE_KEY);
         enterSandboxMode(isLeader() ? 'leader' : 'member');
         closeModal();
-        showToast('沙盒数据已重置为初始状态', 'success');
+        showToast('演示数据已重置为初始状态', 'success');
       });
     }
   });
@@ -1342,7 +1372,7 @@ function renderSetupBanner() {
       <div class="setup-banner-inner">
         <div class="setup-banner-text">
           <span class="setup-badge">仅本地体验（无云端）</span>
-          <span>当前运行在浏览器沙盒模式，数据不会上传到云端服务器。</span>
+          <span>当前为本地预览模式，数据不会上传至云端。</span>
         </div>
         <div class="setup-banner-actions">
           <button type="button" class="btn btn-sm btn-dark-outline" id="sb-switch-role">
@@ -1385,9 +1415,9 @@ function renderHeader() {
   if (modeEl) {
     modeEl.textContent =
       state.mode === 'supabase'
-        ? 'Supabase 云端生产模式（RLS 已启用）'
+        ? '组内匿名互评 · 数据云端同步'
         : state.mode === 'sandbox'
-          ? '仅本地体验（无云端）'
+          ? '本地预览模式'
           : '待配置模式 · Setup Required';
   }
 
@@ -1469,7 +1499,7 @@ function renderAuthView(main) {
       <div class="card">
         <div style="margin-bottom:14px;">
           <h1 style="margin:0;font-size:22px;">论文分享评分系统</h1>
-          <p class="card-subtitle">封闭邀请制 · 实名认证 · Supabase PostgreSQL RLS 权限保护</p>
+          <p class="card-subtitle">邀请制加入 · 对主讲人及其他成员匿名</p>
         </div>
 
         <div class="alert alert-info" style="font-size:12.5px;">
@@ -1483,8 +1513,8 @@ function renderAuthView(main) {
             <strong>云端尚未配置</strong>：当前 <code>js/config.js</code> 中的 Supabase 地址与密钥为空。
             为杜绝安全隐患，本系统<strong>不提供</strong>任何硬编码 <code>leader / 123456</code> 默认登录账号。
             <div class="toolbar-row" style="margin-top:10px;">
-              <button type="button" class="btn btn-primary btn-sm" id="auth-sandbox-leader">体验组长视角（本地沙盒）</button>
-              <button type="button" class="btn btn-sm" id="auth-sandbox-member">体验成员视角（本地沙盒）</button>
+              <button type="button" class="btn btn-primary btn-sm" id="auth-sandbox-leader">体验组长视角（本地预览）</button>
+              <button type="button" class="btn btn-sm" id="auth-sandbox-member">体验成员视角（本地预览）</button>
               <button type="button" class="btn btn-sm" id="auth-open-guide">查看部署指南</button>
             </div>
           </div>
@@ -2215,7 +2245,7 @@ function renderRateView(main, session) {
     </div>
     ${renderSessionBar(session)}
 
-    ${speakerBlocked ? `<div class="alert alert-danger"><strong>已阻止自评：</strong>您是本场分享的主讲人，系统与数据库 RLS 均禁止为自己评分。</div>` : ''}
+    ${speakerBlocked ? `<div class="alert alert-danger"><strong>已阻止自评：</strong>您是本场分享的主讲人，无需为自己评分。</div>` : ''}
     ${closedBlocked && !speakerBlocked ? `<div class="alert alert-warn"><strong>本场已截止收分：</strong>当前仅支持查看${existing ? '您已提交的评分' : '场次信息'}，不可再新增或修改。</div>` : ''}
     ${existing && !readOnly ? `<div class="alert alert-success">您已提交过本场评分（当前加权总分 ${computeWeightedScore(existing.scores, weights).toFixed(2)}），截止前修改并重新提交将覆盖更新。</div>` : ''}
 
@@ -2441,7 +2471,7 @@ function renderAnalyticsView(main, session) {
       <div class="card">
         <h2 class="card-title">成员视角权限说明</h2>
         <p class="card-subtitle" style="margin-top:6px;">
-          根据课题组隐私规则与 PostgreSQL RLS 策略，<strong>仅组长可查看全员实名评分明细</strong>。
+          根据课题组隐私规则，<strong>仅组长可查看全员实名评分明细</strong>。
           您可点击上方「<strong>匿名反馈单</strong>」查看已打乱并移除姓名/时间的公开反馈
           （需满足 <code>count &gt;= ${esc(session.min_reveal_count)}</code> 或场次已截止）。
         </p>
