@@ -1910,15 +1910,14 @@ code {
    Subtle paper dot-grid, journal accent bars, live status pulse, tactile depth
    ========================================================================== */
 
-/* 1. Warm academic notebook paper texture + soft ambient corner glows */
+/* 1. Clean warm academic paper backdrop with soft ambient corner glows */
 body {
   background-color: var(--bg);
   background-image:
     radial-gradient(640px 360px at 8% -6%, rgba(43, 69, 112, 0.065), transparent 70%),
-    radial-gradient(520px 320px at 94% 4%, rgba(201, 138, 58, 0.06), transparent 70%),
-    radial-gradient(rgba(168, 162, 158, 0.24) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 24px 24px;
-  background-attachment: fixed, fixed, scroll;
+    radial-gradient(520px 320px at 94% 4%, rgba(201, 138, 58, 0.06), transparent 70%);
+  background-size: 100% 100%, 100% 100%;
+  background-attachment: fixed, fixed;
 }
 
 /* 2. Top journal spine accent line on sticky header */
