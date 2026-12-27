@@ -31,7 +31,7 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=32';
+} from './charts.js?v=33';
 import { renderQrSvg } from './qr.js';
 import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=25';
 
@@ -1521,50 +1521,141 @@ function renderAuthView(main) {
     portal === 'leader'
       ? '可建场次、查看实名统计与提交进度、导出匿名反馈单、管理邀请码与成员角色。'
       : '仅可对非本人主讲的场次评分与提建议，无法查看他人评分或姓名。';
+  const authEyebrow =
+    state.authTab === 'signup'
+      ? '凭邀请 · 加入共读'
+      : state.authTab === 'recover'
+        ? '账号安全 · 重置密码'
+        : portal === 'leader'
+          ? '组长通道 · 统计与管理'
+          : '组内互评 · 匿名反馈';
+  const authHeadingTop =
+    state.authTab === 'signup' ? '注册，' : state.authTab === 'recover' ? '找回，' : '登录，';
+  const authHeadingHighlight =
+    state.authTab === 'signup'
+      ? '找到你的小组。'
+      : state.authTab === 'recover'
+        ? '重置登录密码。'
+        : portal === 'leader'
+          ? '管理你的小组。'
+          : '回到你的小组。';
 
   main.innerHTML = `
     <div class="auth-shell">
-      <div class="card">
-        <div style="margin-bottom:14px;">
-          <h1 style="margin:0;font-size:22px;">论文分享评分系统</h1>
-          <p class="card-subtitle">邀请制加入 · 对主讲人及其他成员匿名</p>
-        </div>
-
-        <div class="alert alert-info" style="font-size:12.5px;">
-          ${esc(CONFIG.PRIVACY_NOTICE)}
-        </div>
-
-        ${
-          !configured
-            ? `
-          <div class="alert alert-warn">
-            <strong>云端尚未配置</strong>：当前 <code>js/config.js</code> 中的 Supabase 地址与密钥为空。
-            为杜绝安全隐患，本系统<strong>不提供</strong>任何硬编码 <code>leader / 123456</code> 默认登录账号。
-            <div class="toolbar-row" style="margin-top:10px;">
-              <button type="button" class="btn btn-primary btn-sm" id="auth-sandbox-leader">体验组长视角（本地预览）</button>
-              <button type="button" class="btn btn-sm" id="auth-sandbox-member">体验成员视角（本地预览）</button>
-              <button type="button" class="btn btn-sm" id="auth-open-guide">查看部署指南</button>
+      <div class="card auth-split-card">
+        <aside class="auth-brand-pane" aria-label="系统理念">
+          <div class="auth-brand-top">
+            <div class="auth-brand-logo">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 20V10" stroke="#d9f298" stroke-width="2" stroke-linecap="round"></path>
+                <path d="M12 13C7.8 13 5 9.8 5 5.5C9.2 5.5 12 8.2 12 13Z" fill="#d9f298"></path>
+                <path d="M12 15C16.2 15 19 11.8 19 7.5C14.8 7.5 12 10.2 12 15Z" fill="#8fd08a"></path>
+              </svg>
+              <span>moss</span>
             </div>
+            <span class="auth-brand-pill">MOSS · 组内论文分享</span>
           </div>
-        `
-            : `
-          <div class="auth-portal-tabs" role="tablist" aria-label="登录入口">
-            <button type="button" role="tab" aria-selected="${state.authTab === 'member-login'}" class="auth-portal-tab ${state.authTab === 'member-login' ? 'active' : ''}" data-auth-tab="member-login">组员登录</button>
-            <button type="button" role="tab" aria-selected="${state.authTab === 'leader-login'}" class="auth-portal-tab ${state.authTab === 'leader-login' ? 'active' : ''}" data-auth-tab="leader-login">组长登录</button>
+
+          <div class="auth-brand-body">
+            <div class="auth-brand-kicker">
+              <span class="moss-dot" aria-hidden="true"></span>
+              <span>组内论文分享 · 匿名互评</span>
+            </div>
+            <h2 class="auth-brand-slogan">
+              <span class="slogan-dark">让好想法，</span>
+              <span class="moss-highlight-pill">慢慢长出来。</span>
+            </h2>
+            <p class="auth-brand-desc">
+              不急着打分。先读完一篇分享，再把真实的感受写下来。实名提交，匿名呈现——让每一条反馈都能安心生长。
+            </p>
           </div>
+
+          <div class="auth-brand-art" aria-hidden="true">
+            <svg viewBox="0 0 360 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <radialGradient id="mossSun" cx="42%" cy="38%" r="65%">
+                  <stop offset="0%" stop-color="#f2febd" />
+                  <stop offset="62%" stop-color="#d9f298" />
+                  <stop offset="100%" stop-color="#9ad489" stop-opacity="0.88" />
+                </radialGradient>
+                <linearGradient id="mossLeafL" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#b5e39c" />
+                  <stop offset="55%" stop-color="#5a9e77" />
+                  <stop offset="100%" stop-color="#225744" />
+                </linearGradient>
+                <linearGradient id="mossLeafR" x1="100%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#cbeea8" />
+                  <stop offset="55%" stop-color="#5d9f78" />
+                  <stop offset="100%" stop-color="#1e513f" />
+                </linearGradient>
+              </defs>
+              <circle cx="242" cy="88" r="72" stroke="#d9f298" stroke-opacity="0.18" stroke-width="1.2" />
+              <circle cx="242" cy="88" r="56" stroke="#d9f298" stroke-opacity="0.26" stroke-width="1" stroke-dasharray="4 4" />
+              <circle cx="242" cy="88" r="44" fill="url(#mossSun)" />
+              <circle cx="96" cy="70" r="4" fill="#d9f298" fill-opacity="0.82" />
+              <circle cx="114" cy="94" r="2.2" fill="#d9f298" fill-opacity="0.55" />
+              <path d="M62 48 Q112 50 156 64" stroke="#d9f298" stroke-opacity="0.22" stroke-width="1.1" stroke-linecap="round" />
+              <path d="M188 220 C190 176 206 146 226 122" stroke="#c8ea9b" stroke-width="2.4" stroke-linecap="round" />
+              <path d="M186 220 C168 158 128 118 76 106 C86 154 126 196 186 220 Z" fill="url(#mossLeafL)" />
+              <path d="M78 108 C118 134 152 168 182 214" stroke="#d9f298" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round" />
+              <path d="M196 220 C214 154 252 108 302 88 C294 148 258 194 196 220 Z" fill="url(#mossLeafR)" />
+              <path d="M300 90 C262 124 228 164 200 214" stroke="#e4f8b2" stroke-opacity="0.48" stroke-width="1.2" stroke-linecap="round" />
+            </svg>
+          </div>
+
+          <div class="auth-brand-foot">
+            <span>慢读 · 真反馈 · 一起长</span>
+            <span class="auth-brand-motto">Good ideas grow in good soil.</span>
+          </div>
+        </aside>
+
+        <div class="auth-form-pane">
+          <div class="auth-pane-meta">
+            <span class="auth-pane-brand"><span class="moss-dot dark" aria-hidden="true"></span>青岚 · 论文共读评审</span>
+            <span class="auth-pane-tag">仅限受邀成员</span>
+          </div>
+
+          <div class="auth-heading-block">
+            <div class="auth-eyebrow">${esc(authEyebrow)}</div>
+            <h1 class="auth-heading">
+              <span>${esc(authHeadingTop)}</span>
+              <span class="moss-underline">${esc(authHeadingHighlight)}</span>
+            </h1>
+            <p class="card-subtitle">${esc(CONFIG.PRIVACY_NOTICE)}</p>
+          </div>
+
           ${
-            isLoginTab
-              ? `<p class="auth-role-summary ${portal === 'leader' ? 'leader' : ''}">${esc(roleSummary)}</p>`
-              : ''
+            !configured
+              ? `
+            <div class="alert alert-warn">
+              <strong>云端尚未配置</strong>：当前 <code>js/config.js</code> 中的 Supabase 地址与密钥为空。
+              为杜绝安全隐患，本系统<strong>不提供</strong>任何硬编码 <code>leader / 123456</code> 默认登录账号。
+              <div class="toolbar-row" style="margin-top:10px;">
+                <button type="button" class="btn btn-primary btn-sm" id="auth-sandbox-leader">体验组长视角（本地预览）</button>
+                <button type="button" class="btn btn-sm" id="auth-sandbox-member">体验成员视角（本地预览）</button>
+                <button type="button" class="btn btn-sm" id="auth-open-guide">查看部署指南</button>
+              </div>
+            </div>
+          `
+              : `
+            <div class="auth-portal-tabs" role="tablist" aria-label="登录入口">
+              <button type="button" role="tab" aria-selected="${state.authTab === 'member-login'}" class="auth-portal-tab ${state.authTab === 'member-login' ? 'active' : ''}" data-auth-tab="member-login">组员登录</button>
+              <button type="button" role="tab" aria-selected="${state.authTab === 'leader-login'}" class="auth-portal-tab ${state.authTab === 'leader-login' ? 'active' : ''}" data-auth-tab="leader-login">组长登录</button>
+            </div>
+            ${
+              isLoginTab
+                ? `<p class="auth-role-summary ${portal === 'leader' ? 'leader' : ''}">${esc(roleSummary)}</p>`
+                : ''
+            }
+            <div id="auth-form-mount"></div>
+            <div class="auth-secondary-links" aria-label="其他账号操作">
+              <button type="button" class="auth-text-link ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
+              <span class="auth-divider-dot" aria-hidden="true">·</span>
+              <button type="button" class="auth-text-link ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
+            </div>
+          `
           }
-          <div id="auth-form-mount"></div>
-          <div class="auth-secondary-links" aria-label="其他账号操作">
-            <button type="button" class="auth-text-link ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
-            <span class="auth-divider-dot" aria-hidden="true">·</span>
-            <button type="button" class="auth-text-link ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
-          </div>
-        `
-        }
+        </div>
       </div>
     </div>
   `;
