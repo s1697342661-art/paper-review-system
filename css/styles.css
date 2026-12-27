@@ -879,23 +879,16 @@ body {
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
-.submit-bar .btn-dark-outline {
+.submit-bar .btn-dark-outline,
+.submit-bar .btn-ghost {
   color: var(--text-secondary);
   background: var(--surface);
   border: 1px solid var(--border-strong);
 }
-.submit-bar .btn-dark-outline:hover:not(:disabled) {
-  background: var(--surface-subtle);
-  border-color: #a8a29e;
-  color: var(--text);
-}
-.submit-bar .btn-ghost {
-  color: var(--text-secondary);
-  background: transparent;
-  border: 1px solid transparent;
-}
+.submit-bar .btn-dark-outline:hover:not(:disabled),
 .submit-bar .btn-ghost:hover:not(:disabled) {
   background: var(--surface-subtle);
+  border-color: #a8a29e;
   color: var(--text);
 }
 .submit-bar .btn-primary {
