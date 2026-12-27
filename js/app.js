@@ -2397,8 +2397,20 @@ function renderRateView(main, session) {
   });
 
   main.querySelector('#btn-cancel-edit')?.addEventListener('click', () => {
+    const cameFromSuccess = String(state.editingSessionId) === String(session.id);
+    clearDraft(session.id);
+    loadDraftForSession(session);
     state.editingSessionId = null;
-    renderRateView(main, session);
+    if (cameFromSuccess) {
+      state.justSubmittedSessionId = session.id;
+      renderRateView(main, session);
+    } else {
+      state.justSubmittedSessionId = null;
+      state.view = 'home';
+      render();
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    showToast('已取消修改，保留原评分', 'info');
   });
 
   main.querySelector('#btn-clear-draft')?.addEventListener('click', () => {
