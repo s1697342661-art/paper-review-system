@@ -40,7 +40,7 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
       const pts = dimensionStats
         .map((_, i) => pointAt(i, lvl).map((c) => c.toFixed(1)).join(','))
         .join(' ');
-      return `<polygon points="${pts}" fill="none" stroke="#e7e5e4" stroke-width="1" />`;
+      return `<polygon points="${pts}" fill="none" stroke="#e2e8f0" stroke-width="1" />`;
     })
     .join('');
 
@@ -56,9 +56,9 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
       const anchor = isRight ? 'start' : isLeft ? 'end' : 'middle';
       const valText = d.avg !== null ? d.avg.toFixed(1) : '—';
       return `
-        <line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#d6d3d1" stroke-width="1" />
-        <text x="${lx.toFixed(1)}" y="${(adjY - 4).toFixed(1)}" text-anchor="${anchor}" font-size="11.5" font-weight="600" fill="#1c1917">${escapeXml(d.shortLabel)}</text>
-        <text x="${lx.toFixed(1)}" y="${(adjY + 12).toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="#57534e">${valText} · ${d.weight}%</text>
+        <line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#cbd5e1" stroke-width="1" />
+        <text x="${lx.toFixed(1)}" y="${(adjY - 4).toFixed(1)}" text-anchor="${anchor}" font-size="11.5" font-weight="600" fill="#0f172a">${escapeXml(d.shortLabel)}</text>
+        <text x="${lx.toFixed(1)}" y="${(adjY + 12).toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="#64748b">${valText} · ${d.weight}%</text>
       `;
     })
     .join('');
@@ -67,7 +67,7 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
     .filter((l) => l === 4 || l === 8 || l === 10)
     .map((l) => {
       const [, y] = pointAt(0, l);
-      return `<text x="${cx + 6}" y="${(y + 3).toFixed(1)}" font-size="8.5" fill="#a8a29e" opacity="0.9">${l}</text>`;
+      return `<text x="${cx + 6}" y="${(y + 3).toFixed(1)}" font-size="8.5" fill="#94a3b8" opacity="0.9">${l}</text>`;
     })
     .join('');
 
@@ -81,10 +81,10 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
           .map((d, i) => {
             if (d.avg === null) return '';
             const [x, y] = pointAt(i, d.avg);
-            return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#2b4570" stroke="#ffffff" stroke-width="1.5" />`;
+            return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.2" fill="#2563eb" stroke="#ffffff" stroke-width="1.8" />`;
           })
           .join('');
-        return `<polygon points="${pts}" fill="rgba(43,69,112,0.16)" stroke="#2b4570" stroke-width="2" />${dots}`;
+        return `<polygon points="${pts}" fill="rgba(59,130,246,0.18)" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round" />${dots}`;
       })()
     : '';
 
@@ -100,7 +100,7 @@ export function renderRadarChartSvg(dimensionStats, options = {}) {
             .join(',')
         )
         .join(' ');
-      histPolygon = `<polygon points="${pts}" fill="none" stroke="#a8a29e" stroke-width="1.5" stroke-dasharray="4 3" />`;
+      histPolygon = `<polygon points="${pts}" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3" />`;
     }
   }
 
@@ -135,7 +135,7 @@ export function renderDistributionChartSvg(distribution, total) {
   const barGap = 18;
   const barW = (chartW - barGap * (distribution.length - 1)) / distribution.length;
 
-  const palette = ['#b94a48', '#b07635', '#5b7298', '#3f7a5c'];
+  const palette = ['#e11d48', '#d97706', '#3b82f6', '#059669'];
 
   const bars = distribution
     .map((bucket, idx) => {
@@ -144,9 +144,9 @@ export function renderDistributionChartSvg(distribution, total) {
       const y = padTop + chartH - h;
       const pct = total > 0 ? Math.round((bucket.count / total) * 100) : 0;
       return `
-        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(h, 2).toFixed(1)}" rx="5" fill="${palette[idx % palette.length]}" opacity="${bucket.count > 0 ? '0.9' : '0.2'}" />
-        <text x="${(x + barW / 2).toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="600" fill="#1c1917">${bucket.count}份${total > 0 ? ` (${pct}%)` : ''}</text>
-        <text x="${(x + barW / 2).toFixed(1)}" y="${(height - 12).toFixed(1)}" text-anchor="middle" font-size="11" fill="#57534e">${escapeXml(bucket.label)}分</text>
+        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(h, 2).toFixed(1)}" rx="6" fill="${palette[idx % palette.length]}" opacity="${bucket.count > 0 ? '0.92' : '0.2'}" />
+        <text x="${(x + barW / 2).toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="600" fill="#0f172a">${bucket.count}份${total > 0 ? ` (${pct}%)` : ''}</text>
+        <text x="${(x + barW / 2).toFixed(1)}" y="${(height - 12).toFixed(1)}" text-anchor="middle" font-size="11" fill="#475569">${escapeXml(bucket.label)}分</text>
       `;
     })
     .join('');
@@ -154,7 +154,7 @@ export function renderDistributionChartSvg(distribution, total) {
   return `
     <svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="加权总分分布柱状图">
       <title>加权总分分布柱状图</title>
-      <line x1="${padLeft}" y1="${padTop + chartH}" x2="${width - padRight}" y2="${padTop + chartH}" stroke="#d6d3d1" stroke-width="1" />
+      <line x1="${padLeft}" y1="${padTop + chartH}" x2="${width - padRight}" y2="${padTop + chartH}" stroke="#cbd5e1" stroke-width="1" />
       ${bars}
     </svg>
   `;
