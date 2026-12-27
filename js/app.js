@@ -973,7 +973,8 @@ async function openBlindedFeedbackModal(session) {
     try {
       rawEntries = await db.getBlindedFeedback(session.id);
     } catch (err) {
-      showToast(err.message || '获取匿名反馈失败', 'error');
+      const msg = String(err?.message || '获取匿名反馈失败').replace(/公开阈值/g, '匿名公开最少份数');
+      showToast(msg, 'error');
       return;
     }
   } else {
@@ -983,7 +984,7 @@ async function openBlindedFeedbackModal(session) {
       session.status !== 'closed' &&
       localRatings.length < Number(session.min_reveal_count || CONFIG.DEFAULT_MIN_REVEAL_COUNT)
     ) {
-      showToast(`尚未达到公开阈值（需至少 ${session.min_reveal_count} 份或等待截止）`, 'warn');
+      showToast(`尚未达到匿名公开最少份数（需至少 ${session.min_reveal_count} 份或等待截止）`, 'warn');
       return;
     }
     rawEntries = localRatings;
@@ -1133,7 +1134,7 @@ function openSessionEditorModal(existingSession = null) {
             </select>
           </div>
           <div class="field">
-            <label for="se-min-reveal">公开阈值（份）</label>
+            <label for="se-min-reveal">匿名公开最少份数</label>
             <input id="se-min-reveal" class="input" type="number" min="1" max="200" value="${esc(existingSession?.min_reveal_count ?? 3)}" />
             <p class="muted" style="font-size:12px;margin:4px 0 0;">凑够这么多份才给主讲人看匿名反馈单，防止人太少被猜出是谁</p>
           </div>
