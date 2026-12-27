@@ -31,9 +31,9 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=22';
+} from './charts.js?v=24';
 import { renderQrSvg } from './qr.js';
-import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=22';
+import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=24';
 
 // ============================================================================
 // 状态管理
@@ -761,6 +761,32 @@ function openResetPasswordModal(recoveryAccessToken) {
 
 let activeKeydownHandler = null;
 
+const EYE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+const EYE_OFF_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
+
+function attachPasswordToggles(container) {
+  if (!container) return;
+  container.querySelectorAll('input[type="password"]').forEach((input) => {
+    if (input.parentElement?.classList.contains('password-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'password-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'password-toggle';
+    btn.setAttribute('aria-label', '显示密码');
+    btn.innerHTML = EYE_SVG;
+    btn.addEventListener('click', () => {
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      btn.setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+      btn.innerHTML = showing ? EYE_SVG : EYE_OFF_SVG;
+    });
+    wrap.appendChild(btn);
+  });
+}
+
 function openModal({ title, bodyHtml, wide = false, onMount = null }) {
   const root = document.getElementById('modal-root');
   if (!root) return;
@@ -779,8 +805,10 @@ function openModal({ title, bodyHtml, wide = false, onMount = null }) {
   `;
 
   const dialog = root.querySelector('.modal-dialog');
-  const closeBtn = root.querySelector('[data-modal-close]');
-  closeBtn.addEventListener('click', closeModal);
+  root.querySelectorAll('[data-modal-close]').forEach((btn) => {
+    btn.addEventListener('click', closeModal);
+  });
+  attachPasswordToggles(dialog);
   root.onclick = (e) => {
     if (e.target === root) closeModal();
   };
@@ -964,7 +992,9 @@ async function openBlindedFeedbackModal(session) {
   const sheet = buildBlindedFeedbackSheet(session, rawEntries || []);
   const renderList = (items, emptyText) => {
     if (!items.length) return `<p class="empty-inline">${esc(emptyText)}</p>`;
-    return `<ul class="feedback-list">${items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
+    return `<ol class="feedback-list numbered">${items
+      .map((t, i) => `<li class="feedback-item"><span class="feedback-num">${i + 1}.</span><div class="feedback-item-text">${esc(t)}</div></li>`)
+      .join('')}</ol>`;
   };
 
   openModal({
@@ -973,7 +1003,7 @@ async function openBlindedFeedbackModal(session) {
     bodyHtml: `
       <div class="alert alert-info">
         <strong>${esc(sheet.label)}</strong> · 共 ${sheet.totalCount} 份匿名反馈。<br />
-        ${esc(sheet.privacyNotice)}
+        <span class="muted" style="font-size:12.5px;">为保护匿名，各栏内容已独立打乱顺序</span>
       </div>
       <div class="feedback-section">
         <h4>做得好的地方（${sheet.wellDone.length}）</h4>
@@ -1094,7 +1124,7 @@ function openSessionEditorModal(existingSession = null) {
           <label for="se-paper-pdf">关联论文 PDF（选填，同时存入论文资料库，仅 .pdf，≤ 20 MB）</label>
           <input id="se-paper-pdf" class="input" type="file" accept=".pdf,application/pdf" />
         </div>
-        <div class="form-row cols-3">
+        <div class="form-row cols-2">
           <div class="field">
             <label for="se-status">状态</label>
             <select id="se-status" class="select">
@@ -1105,10 +1135,7 @@ function openSessionEditorModal(existingSession = null) {
           <div class="field">
             <label for="se-min-reveal">公开阈值（份）</label>
             <input id="se-min-reveal" class="input" type="number" min="1" max="200" value="${esc(existingSession?.min_reveal_count ?? 3)}" />
-          </div>
-          <div class="field">
-            <label for="se-target">备用应评人数</label>
-            <input id="se-target" class="input" type="number" min="1" max="500" value="${esc(existingSession?.target_count ?? Math.max(1, state.profiles.length - 1))}" />
+            <p class="muted" style="font-size:12px;margin:4px 0 0;">凑够这么多份才给主讲人看匿名反馈单，防止人太少被猜出是谁</p>
           </div>
         </div>
 
@@ -1126,7 +1153,7 @@ function openSessionEditorModal(existingSession = null) {
         </div>
         <div class="form-row cols-3">${weightInputs}</div>
 
-        <div class="toolbar-row" style="justify-content:flex-end;margin-top:14px;">
+        <div class="modal-footer">
           <button type="button" class="btn" data-modal-close>取消</button>
           <button type="submit" class="btn btn-primary">${isEdit ? '保存修改' : '创建场次'}</button>
         </div>
@@ -1181,7 +1208,7 @@ function openSessionEditorModal(existingSession = null) {
         const paper_url = dialog.querySelector('#se-url').value.trim();
         const status = dialog.querySelector('#se-status').value;
         const min_reveal_count = Number(dialog.querySelector('#se-min-reveal').value) || 3;
-        const target_count = Number(dialog.querySelector('#se-target').value) || 1;
+        const target_count = Number(existingSession?.target_count) || Math.max(1, state.profiles.filter((p) => p.status !== 'removed').length - 1);
         const expected_voter_ids = locked
           ? (existingSession.expected_voter_ids || [])
           : [...dialog.querySelectorAll('input[name="expected_voter"]:checked')]
@@ -1542,7 +1569,8 @@ function renderAuthView(main) {
   `;
 
   if (!configured) {
-    main.querySelector('#auth-sandbox-leader')?.addEventListener('click', () => enterSandboxMode('leader'));
+    attachPasswordToggles(main);
+  main.querySelector('#auth-sandbox-leader')?.addEventListener('click', () => enterSandboxMode('leader'));
     main.querySelector('#auth-sandbox-member')?.addEventListener('click', () => enterSandboxMode('member'));
     main.querySelector('#auth-open-guide')?.addEventListener('click', openDeployGuideModal);
     return;
@@ -1648,7 +1676,7 @@ function renderAuthView(main) {
       <form id="signup-form">
         <div class="field">
           <label for="su-invite">邀请码 *</label>
-          <input id="su-invite" class="input" required autocomplete="off" placeholder="向组长获取（区分不敏感）" />
+          <input id="su-invite" class="input" required autocomplete="off" placeholder="向组长获取（不区分大小写）" />
         </div>
         <div class="form-row cols-2">
           <div class="field">
@@ -1756,12 +1784,19 @@ function renderAuthView(main) {
   }
 }
 
+function formatShortMonthDay(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function renderSessionBar(session) {
   const options = state.sessions
-    .map(
-      (s) =>
-        `<option value="${esc(s.id)}" ${String(s.id) === String(session?.id) ? 'selected' : ''}>${esc(s.title)}（${esc(s.speaker_name)}）</option>`
-    )
+    .map((s) => {
+      const statusText = s.status === 'collecting' ? '收分中' : '已截止';
+      return `<option value="${esc(s.id)}" ${String(s.id) === String(session?.id) ? 'selected' : ''}>${esc(s.title)}（${esc(s.speaker_name)} · ${formatShortMonthDay(s.scheduled_at)} · ${statusText}）</option>`;
+    })
     .join('');
 
   return `
@@ -1941,8 +1976,9 @@ function renderHomeView(main) {
       const btnClass = !submitted && !closed && !speaker ? 'btn-primary' : '';
       const linkedCount = getPapersForSession(s.id).length;
 
+      const cardStatusClass = speaker ? 'status-speaker' : closed ? 'status-closed' : 'status-collecting';
       return `
-        <article class="paper-card">
+        <article class="paper-card ${cardStatusClass}">
           <div class="paper-card-main">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
               <h3 class="paper-card-title" style="margin:0;">${esc(s.title)}</h3>
@@ -2245,7 +2281,7 @@ function renderRateView(main, session) {
     </div>
     ${renderSessionBar(session)}
 
-    ${speakerBlocked ? `<div class="alert alert-danger"><strong>已阻止自评：</strong>您是本场分享的主讲人，无需为自己评分。</div>` : ''}
+    ${speakerBlocked ? `<div class="alert alert-speaker-info"><strong>本人主讲场次：</strong>您是本场分享的主讲人，本页仅供查看，无需为自己评分。</div>` : ''}
     ${closedBlocked && !speakerBlocked ? `<div class="alert alert-warn"><strong>本场已截止收分：</strong>当前仅支持查看${existing ? '您已提交的评分' : '场次信息'}，不可再新增或修改。</div>` : ''}
     ${existing && !readOnly ? `<div class="alert alert-success">您已提交过本场评分（当前加权总分 ${computeWeightedScore(existing.scores, weights).toFixed(2)}），截止前修改并重新提交将覆盖更新。</div>` : ''}
 
@@ -2527,7 +2563,7 @@ function renderAnalyticsView(main, session) {
           <td style="vertical-align:top;"><div class="text-scroll-box">${esc(r.strengths || '—')}</div></td>
           <td style="vertical-align:top;"><div class="text-scroll-box">${esc(r.suggestions || '—')}</div></td>
           <td class="muted" style="white-space:nowrap;vertical-align:top;">${esc(formatDateTime(r.updated_at))}</td>
-          <td style="white-space:nowrap;vertical-align:top;">
+          <td class="sticky-col-action" style="white-space:nowrap;vertical-align:top;">
             <button type="button" class="btn btn-sm" data-view-rating-detail="${esc(r.user_id)}">查看详情</button>
           </td>
         </tr>
@@ -2616,7 +2652,7 @@ function renderAnalyticsView(main, session) {
                 <th>做得好的地方</th>
                 <th>改进建议与追问</th>
                 <th>更新时间</th>
-                <th>操作</th>
+                <th class="sticky-col-action">操作</th>
               </tr>
             </thead>
             <tbody>${realNameRows}</tbody>
