@@ -3568,7 +3568,7 @@ function renderAdminView(main) {
       <div class="card-header">
         <div>
           <h2 class="card-title">邀请码管理</h2>
-          <p class="card-subtitle">新成员注册必须携带有效邀请码；严禁任何将成员密码重置为弱密码的入口</p>
+          <p class="card-subtitle">新成员注册需使用有效邀请码；成员忘记密码请在登录页通过邮箱自助找回</p>
         </div>
         <button type="button" class="btn btn-sm btn-primary" id="btn-new-invite">+ 生成邀请码</button>
       </div>
