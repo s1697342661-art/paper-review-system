@@ -491,7 +491,7 @@ async function ensureLeaderAdminData(options = {}) {
     const [profilesRes, invitesRes, auditsRes] = await Promise.allSettled([
       db.listProfiles(),
       db.listInviteCodes(),
-      db.listAuditLogs(80)
+      db.listAuditLogs(10)
     ]);
     if (profilesRes.status === 'fulfilled' && Array.isArray(profilesRes.value)) {
       state.profiles = profilesRes.value;
@@ -563,7 +563,7 @@ async function refreshSupabaseData(options = {}) {
         const [profiles, inviteCodes, auditLogs] = await Promise.all([
           db.listProfiles(),
           db.listInviteCodes(),
-          db.listAuditLogs(80)
+          db.listAuditLogs(10)
         ]);
         state.profiles = Array.isArray(profiles) ? profiles : [];
         state.inviteCodes = Array.isArray(inviteCodes) ? inviteCodes : [];
@@ -3170,7 +3170,7 @@ function renderAdminView(main) {
     .join('');
 
   const auditRows = state.auditLogs
-    .slice(0, 20)
+    .slice(0, 10)
     .map((a) => {
       const actor = a.actor_id ? state.profiles.find((p) => String(p.id) === String(a.actor_id)) : null;
       const actorHtml = actor
@@ -3241,7 +3241,7 @@ function renderAdminView(main) {
     </div>
 
     <div class="card">
-      <h2 class="card-title" style="margin-bottom:10px;">审计日志（最近 20 条，组长只读）</h2>
+      <h2 class="card-title" style="margin-bottom:10px;">审计日志（最近 10 条，组长只读）</h2>
       <div class="table-wrap">
         <table>
           <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>详情</th></tr></thead>
