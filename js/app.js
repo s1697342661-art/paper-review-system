@@ -31,7 +31,7 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=44';
+} from './charts.js?v=45';
 import { renderQrSvg } from './qr.js';
 import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=25';
 

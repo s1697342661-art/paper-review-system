@@ -3109,9 +3109,13 @@ body {
     grid-template-columns: repeat(3, 1fr);
   }
 }
+.radar-card {
+  justify-content: space-between;
+}
 .radar-card .chart-svg {
-  max-width: 500px;
-  margin: 4px auto 0;
+  width: 100%;
+  max-width: 100%;
+  margin: auto;
 }
 .tag-summary-cloud {
   display: flex;
