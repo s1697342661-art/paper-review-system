@@ -31,7 +31,7 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=35';
+} from './charts.js?v=39';
 import { renderQrSvg } from './qr.js';
 import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=25';
 
@@ -2121,6 +2121,7 @@ function renderHomeView(main) {
     <div class="card">
       <div class="home-hero">
         <div>
+          <div class="rb-shiny-eyebrow">AURORA PEER REVIEW · INTELLIGENT LAB WORKSPACE</div>
           <div class="home-hero-pills">
             <span class="badge badge-info">共 ${state.sessions.length} 场</span>
             <span class="badge badge-collecting">收分中 ${collectingCount} 场</span>
@@ -3736,7 +3737,28 @@ function renderPapersView(main) {
   });
 }
 
+function bindGlobalSpotlight() {
+  if (window.__rbSpotlightBound) return;
+  window.__rbSpotlightBound = true;
+  document.addEventListener(
+    'pointermove',
+    (e) => {
+      if (!document.body.classList.contains('rb-aurora-mode')) return;
+      const card = e.target?.closest?.('.card, .paper-card, .kpi-box, .dimension-card, .session-bar');
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--sx', `${(e.clientX - r.left).toFixed(1)}px`);
+      card.style.setProperty('--sy', `${(e.clientY - r.top).toFixed(1)}px`);
+    },
+    { passive: true }
+  );
+}
+
 function render() {
+  const isLoggedIn = Boolean(state.user && state.profile && !isRemovedUser());
+  document.body.classList.toggle('rb-aurora-mode', isLoggedIn);
+  if (isLoggedIn) bindGlobalSpotlight();
+
   renderSetupBanner();
   renderHeader();
 
