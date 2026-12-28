@@ -1616,16 +1616,23 @@ function renderAuthView(main) {
         </div>
 
         <div class="auth-stage-form">
-          <div class="auth-card-head">
-            <div class="auth-count-pill">
-              <strong>论文评议</strong>
-              <small>邀请制加入</small>
-            </div>
-            <span class="auth-card-sub">对主讲人及其他成员匿名</span>
-          </div>
-
-          <div class="alert alert-info auth-privacy-box">
-            ${esc(CONFIG.PRIVACY_NOTICE)}
+          <div class="auth-focus-header">
+            <h2 class="auth-focus-title">${
+              state.authTab === 'signup'
+                ? '邀请码注册'
+                : state.authTab === 'recover'
+                  ? '找回登录密码'
+                  : portal === 'leader'
+                    ? '组长登录'
+                    : '组员登录'
+            }</h2>
+            <p class="auth-focus-desc">${
+              state.authTab === 'signup'
+                ? '凭组长发放的邀请码加入小组，注册后即可参与匿名评分'
+                : state.authTab === 'recover'
+                  ? '输入注册邮箱，通过一次性验证链接自助重置密码'
+                  : esc(roleSummary)
+            }</p>
           </div>
 
           ${
@@ -1646,17 +1653,13 @@ function renderAuthView(main) {
               <button type="button" role="tab" aria-selected="${state.authTab === 'member-login'}" class="auth-portal-tab ${state.authTab === 'member-login' ? 'active' : ''}" data-auth-tab="member-login">组员登录</button>
               <button type="button" role="tab" aria-selected="${state.authTab === 'leader-login'}" class="auth-portal-tab ${state.authTab === 'leader-login' ? 'active' : ''}" data-auth-tab="leader-login">组长登录</button>
             </div>
-            ${
-              isLoginTab
-                ? `<p class="auth-role-summary ${portal === 'leader' ? 'leader' : ''}">${esc(roleSummary)}</p>`
-                : ''
-            }
             <div id="auth-form-mount"></div>
             <div class="auth-secondary-links" aria-label="其他账号操作">
               <button type="button" class="auth-text-link ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
               <span class="auth-divider-dot" aria-hidden="true">·</span>
               <button type="button" class="auth-text-link ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
             </div>
+            <p class="auth-privacy-footnote">对主讲人及其他成员匿名 · 仅组长实名核对 · 邀请制加入</p>
           `
           }
         </div>
