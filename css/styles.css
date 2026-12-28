@@ -3049,13 +3049,31 @@ body {
   transform: translateY(-1px);
   box-shadow: 0 8px 20px rgba(34, 62, 92, 0.08);
 }
+.rime-queue-item {
+  position: relative;
+  overflow: hidden;
+}
 .rime-queue-item.active {
-  background: linear-gradient(135deg, #0b2b50 0%, #06192f 100%);
-  border-color: #06192f;
-  color: #edf6fd;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(232, 242, 253, 0.92) 100%);
+  border-color: rgba(17, 105, 220, 0.45);
+  color: var(--text);
   box-shadow:
-    0 0 0 3px rgba(17, 105, 220, 0.14),
-    0 12px 26px rgba(6, 25, 47, 0.22);
+    0 0 0 3px rgba(17, 105, 220, 0.12),
+    0 10px 24px rgba(34, 62, 92, 0.1);
+}
+.rime-queue-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: linear-gradient(180deg, #1169dc 0%, #0b2b50 100%);
+}
+.rime-queue-item.active .rime-queue-code {
+  color: var(--accent-blue);
+  opacity: 1;
 }
 .rime-queue-top {
   display: flex;
@@ -3080,12 +3098,12 @@ body {
   color: #0d7c66;
 }
 .rime-queue-item.active .rime-queue-pill {
-  background: rgba(255, 255, 255, 0.15);
-  color: #dbeafe;
+  background: rgba(17, 105, 220, 0.12);
+  color: #0b3f8a;
 }
 .rime-queue-item.active .rime-queue-pill.live {
-  background: rgba(52, 211, 153, 0.22);
-  color: #a7f3d0;
+  background: rgba(13, 124, 102, 0.14);
+  color: #0d7c66;
 }
 .rime-queue-title {
   margin-top: 7px;
@@ -3155,4 +3173,83 @@ body {
 .tag-cloud-pill.hot .tag-cloud-count {
   background: #1169dc;
   color: #ffffff;
+}
+
+/* ==========================================================================
+   v4.2 Soft Glacier Harmony — Eliminate harsh near-black contrast blocks
+   Replaces heavy #06192f blocks with airy Glacier Ocean Blue (#1d4f91 / #2b66b5)
+   ========================================================================== */
+
+:root {
+  --text: #102a46;
+  --text-secondary: #395470;
+  --text-muted: #688099;
+  --primary: #1d4f91;
+  --primary-hover: #163e75;
+  --primary-soft: rgba(36, 99, 184, 0.09);
+  --primary-border: rgba(36, 99, 184, 0.24);
+  --accent-blue: #2463b8;
+}
+
+.brand-mark {
+  background: linear-gradient(135deg, #2b66b5 0%, #1a4785 100%);
+  color: #f0f7ff;
+  box-shadow:
+    0 4px 12px rgba(26, 71, 133, 0.2),
+    0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+
+.role-pill {
+  background: rgba(36, 99, 184, 0.12);
+  color: #164078;
+}
+
+.btn-primary,
+.submit-bar .btn-primary,
+.auth-stage-form .btn-primary,
+.score-btn.active,
+.tag-chip.active {
+  background: linear-gradient(135deg, #2b66b5 0%, #1a4785 100%);
+  border-color: #1a4785;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(26, 71, 133, 0.2);
+}
+
+.btn-primary:hover:not(:disabled),
+.submit-bar .btn-primary:hover:not(:disabled),
+.auth-stage-form .btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #22569e 0%, #14396d 100%);
+  border-color: #14396d;
+  box-shadow:
+    0 0 0 4px rgba(36, 99, 184, 0.15),
+    0 6px 18px rgba(26, 71, 133, 0.26);
+}
+
+.rime-code-pill {
+  background: rgba(36, 99, 184, 0.11);
+  color: #164078;
+  border: 1px solid rgba(36, 99, 184, 0.24);
+}
+
+.rime-bar-fill,
+.impact-bar-fill {
+  background: linear-gradient(90deg, #5ba3f0 0%, #245eab 100%);
+}
+
+.rime-queue-item.active::before {
+  background: linear-gradient(180deg, #5ba3f0 0%, #245eab 100%);
+}
+
+.kpi-box::before {
+  background: linear-gradient(90deg, #5ba3f0 0%, #245eab 100%);
+}
+
+.stddev-range {
+  background: linear-gradient(90deg, rgba(91, 163, 240, 0.28), rgba(36, 94, 171, 0.34));
+}
+
+.stddev-mean-dot {
+  background: #245eab;
+  border-color: #f0f7ff;
+  box-shadow: 0 0 0 2px rgba(36, 99, 184, 0.2);
 }
