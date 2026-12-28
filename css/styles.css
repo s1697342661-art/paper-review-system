@@ -2704,3 +2704,389 @@ body {
   font-size: 12px;
   color: var(--text-muted);
 }
+
+/* ==========================================================================
+   v3.5 Unified Cybernetic Robot & Borderless Glacier Glass Auth Stage
+   Scoped exclusively to pre-login state (body.is-auth-v35) so post-login
+   v4.x Modern Tech Bento workspace remains 100% unchanged
+   ========================================================================== */
+
+body.is-auth-v35 {
+  --bg: #d6e6f5;
+  --text: #06192f;
+  --text-secondary: #43576b;
+  --text-muted: #6c8094;
+  --accent-blue: #1169dc;
+  background-color: #d6e6f5;
+  background-image:
+    radial-gradient(circle at 42% 16%, rgba(246, 251, 255, 0.94) 0%, rgba(226, 239, 251, 0.62) 34%, transparent 66%),
+    radial-gradient(circle at 86% 84%, rgba(255, 255, 255, 0.52) 0%, transparent 56%),
+    linear-gradient(120deg, #d6e6f5 0%, #dcebf7 46%, #d3e4f3 100%);
+  background-attachment: fixed;
+}
+body.is-auth-v35 .app-header {
+  background: rgba(232, 243, 252, 0.66);
+  backdrop-filter: blur(20px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.45),
+    0 4px 20px rgba(34, 62, 92, 0.05);
+}
+body.is-auth-v35 .app-header::before {
+  display: none;
+}
+body.is-auth-v35 .brand-mark {
+  background: linear-gradient(135deg, #0b2b50, #06192f);
+  box-shadow:
+    0 4px 12px rgba(6, 25, 47, 0.18),
+    0 0 0 1px rgba(255, 255, 255, 0.45);
+}
+body.is-auth-v35 .app-footer {
+  background: rgba(232, 243, 252, 0.62);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid rgba(255, 255, 255, 0.65);
+}
+
+.auth-shell.auth-cyber-shell {
+  max-width: 1120px;
+  margin: 6px auto 24px;
+}
+
+/* Top editorial headline + right /01 /02 /03 feature index */
+.auth-cyber-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.auth-cyber-headline {
+  margin: 0;
+  color: var(--text);
+  font-size: clamp(26px, 4vw, 50px);
+  line-height: 1.08;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+}
+.auth-headline-row {
+  display: block;
+}
+.auth-headline-row2 {
+  display: flex;
+  align-items: center;
+  gap: 0.28em;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.auth-chain-svg {
+  width: 1.85em;
+  height: 0.58em;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+.auth-chain-svg path {
+  fill: var(--text);
+}
+.auth-cyber-features {
+  display: grid;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 1.2;
+  color: var(--text);
+  text-align: right;
+  margin-left: auto;
+}
+.auth-cyber-feat {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  white-space: nowrap;
+}
+.auth-cyber-feat em {
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* Single unified seamless glass stage — robot's glacier backdrop spans the whole surface */
+.auth-unified-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background:
+    radial-gradient(620px 460px at 30% 42%, rgba(250, 253, 255, 0.86) 0%, rgba(226, 240, 252, 0.42) 52%, transparent 78%),
+    radial-gradient(520px 420px at 80% 58%, rgba(242, 249, 255, 0.56) 0%, transparent 72%),
+    linear-gradient(118deg, rgba(218, 234, 248, 0.62) 0%, rgba(228, 241, 252, 0.58) 54%, rgba(214, 231, 246, 0.64) 100%);
+  box-shadow:
+    inset 0 0 36px rgba(255, 255, 255, 0.54),
+    0 18px 48px rgba(34, 62, 92, 0.08);
+  backdrop-filter: blur(18px);
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: stretch;
+  isolation: isolate;
+}
+@media (min-width: 900px) {
+  .auth-unified-stage {
+    grid-template-columns: 1.05fr 0.95fr;
+    min-height: 556px;
+  }
+}
+
+/* Ambient watermark spanning across the unified canvas */
+.auth-ghost-word {
+  position: absolute;
+  z-index: 1;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.58);
+  letter-spacing: -0.05em;
+  line-height: 0.82;
+  user-select: none;
+  pointer-events: none;
+}
+.auth-ghost-word.ghost-top {
+  left: 22px;
+  top: 72px;
+  font-size: clamp(68px, 11vw, 136px);
+}
+.auth-ghost-word.ghost-bottom {
+  left: 28%;
+  bottom: 24px;
+  font-size: clamp(54px, 9.5vw, 118px);
+}
+
+/* Left seamless robot visual half */
+.auth-stage-visual {
+  position: relative;
+  z-index: 2;
+  min-height: 265px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 20px 12px 0;
+}
+@media (min-width: 900px) {
+  .auth-stage-visual {
+    min-height: 556px;
+    padding: 24px 0 0 12px;
+  }
+}
+
+/* Central double-layer robot figure with pure CSS spotlight X-ray mask */
+.auth-robot-hero {
+  position: relative;
+  z-index: 3;
+  width: min(88%, 410px);
+  height: 255px;
+  margin-top: 20px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+}
+@media (min-width: 900px) {
+  .auth-robot-hero {
+    width: min(98%, 520px);
+    height: 526px;
+    margin-top: 12px;
+  }
+}
+.auth-robot-hero.awake {
+  animation: robot-breathe 4s ease-in-out infinite;
+}
+@keyframes robot-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+.auth-robot-stack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  cursor: crosshair;
+}
+.auth-robot-front,
+.auth-robot-back {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+.auth-robot-front {
+  z-index: 1;
+  filter: drop-shadow(12px 16px 26px rgba(35, 57, 79, 0.16));
+}
+.auth-robot-hero.awake .auth-robot-front {
+  animation: robot-glow 4s ease-in-out infinite;
+}
+@keyframes robot-glow {
+  50% {
+    filter: drop-shadow(12px 16px 34px rgba(17, 105, 220, 0.24));
+  }
+}
+.auth-robot-back {
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+  mask-image: radial-gradient(155px circle at var(--mx, -999px) var(--my, -999px), #fff 0 58%, rgba(255, 255, 255, 0.45) 78%, transparent 100%);
+  -webkit-mask-image: radial-gradient(155px circle at var(--mx, -999px) var(--my, -999px), #fff 0 58%, rgba(255, 255, 255, 0.45) 78%, transparent 100%);
+}
+.auth-robot-back.scanning {
+  opacity: 1;
+}
+
+/* Right borderless form area floating directly over the robot's glacier backdrop */
+.auth-stage-form {
+  position: relative;
+  z-index: 4;
+  padding: 20px 22px 26px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: transparent;
+  border: none;
+}
+@media (min-width: 900px) {
+  .auth-stage-form {
+    padding: 34px 40px 32px 24px;
+    background: transparent;
+    border: none;
+  }
+}
+.auth-stage-form .auth-portal-tabs {
+  border-radius: 999px;
+  padding: 4px;
+  background: rgba(214, 230, 245, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+}
+.auth-stage-form .auth-portal-tab {
+  border-radius: 999px;
+}
+.auth-stage-form .auth-portal-tab.active[data-auth-tab="member-login"] {
+  background: linear-gradient(135deg, #0b2b50, #06192f);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(6, 25, 47, 0.2);
+}
+.auth-stage-form .auth-portal-tab.active[data-auth-tab="leader-login"] {
+  background: linear-gradient(135deg, #1169dc, #0b4aa3);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(17, 105, 220, 0.28);
+}
+.auth-stage-form .btn-primary {
+  background: linear-gradient(135deg, #0b2b50 0%, #06192f 100%);
+  border-color: #06192f;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(6, 25, 47, 0.16);
+}
+.auth-stage-form .btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #103b6d 0%, #092240 100%);
+  border-color: #092240;
+  box-shadow:
+    0 0 0 4px rgba(17, 105, 220, 0.14),
+    0 6px 18px rgba(6, 25, 47, 0.22);
+}
+.auth-stage-form .input,
+.auth-stage-form .select,
+.auth-stage-form .textarea {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 4px 14px rgba(34, 62, 92, 0.05);
+  backdrop-filter: blur(12px);
+}
+.auth-stage-form .input:focus,
+.auth-stage-form .select:focus,
+.auth-stage-form .textarea:focus {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(17, 105, 220, 0.16);
+}
+.auth-stage-form .auth-role-summary {
+  background: rgba(255, 255, 255, 0.44);
+  border-color: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+}
+.auth-stage-form .auth-role-summary.leader {
+  background: rgba(17, 105, 220, 0.09);
+  border-color: rgba(17, 105, 220, 0.22);
+}
+
+.auth-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.auth-count-pill {
+  padding: 7px 18px;
+  border-radius: 999px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #0b2b50, #06192f);
+  box-shadow: 0 6px 16px rgba(6, 25, 47, 0.18);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.auth-count-pill strong {
+  font-size: 15px;
+  font-weight: 700;
+}
+.auth-count-pill small {
+  font-size: 11.5px;
+  color: rgba(237, 246, 253, 0.78);
+}
+.auth-card-sub {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.auth-privacy-box {
+  font-size: 12.5px;
+  background: rgba(255, 255, 255, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(12px);
+}
+
+@media (max-width: 640px) {
+  .auth-cyber-top {
+    margin-bottom: 12px;
+  }
+  .auth-cyber-features {
+    display: flex;
+    gap: 12px;
+    width: 100%;
+    justify-content: flex-start;
+    font-size: 12.5px;
+  }
+  .auth-cyber-feat {
+    gap: 5px;
+  }
+  .auth-stage-visual {
+    min-height: 230px;
+    padding-top: 14px;
+  }
+  .auth-robot-hero {
+    height: 224px;
+    margin-top: 12px;
+  }
+  .auth-ghost-word.ghost-bottom {
+    left: auto;
+    right: 14px;
+    bottom: 14px;
+  }
+}
