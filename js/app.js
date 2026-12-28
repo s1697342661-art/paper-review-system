@@ -1515,23 +1515,13 @@ function renderHeader() {
 
 const AUTH_ROBOT_ASSETS = {
   heroFront: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/658f62c6-fdb2-41b9-aa0f-10837f9e72cb.png',
-  heroBack: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260914_123603_5ac5732a-900b-4919-9d9c-3c454194b0a5.png',
-  avatars: [
-    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/caf08036-c63c-4d0c-9b81-43c5a7a49343.png', hue: '2', sat: '1.2', bg: '#1e3048' },
-    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/599a5a28-c9f1-44f9-b01b-adb8b22e8c12.png', hue: '0', sat: '.48', bg: '' },
-    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/fc804805-b23c-40ba-97b0-9ab2ba3efb5d.png', hue: '6', sat: '1.3', bg: '' },
-    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/0cb0c1f0-f84a-47bb-bfa1-43b6c7f1575d.png', hue: '0', sat: '.25', bg: '' },
-    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/64e651b1-a8ba-44e8-8fbe-e85fcd6e5cf0.png', hue: '0', sat: '.72', bg: '' }
-  ]
+  heroBack: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260914_123603_5ac5732a-900b-4919-9d9c-3c454194b0a5.png'
 };
 
 function bindAuthRobotInteractions(container) {
-  const hero = container.querySelector('#auth-robot-hero');
   const stack = container.querySelector('#auth-robot-stack');
   const back = container.querySelector('#auth-robot-back');
-  const avatarBtns = [...container.querySelectorAll('.auth-avatar-btn')];
-  const breatheBtn = container.querySelector('#auth-robot-breathe');
-  if (!hero || !stack || !back) return;
+  if (!stack || !back) return;
 
   // 高性能纯 CSS 径向渐变透视遮罩（静止自动休眠，零 toDataURL 性能损耗）
   let targetX = -999;
@@ -1581,26 +1571,6 @@ function bindAuthRobotInteractions(container) {
     active = false;
     if (!rafId) rafId = requestAnimationFrame(updateMask);
   });
-
-  // 5 组预设风格头像切换
-  let idx = 0;
-  const applyAvatar = (i) => {
-    idx = (i + avatarBtns.length) % avatarBtns.length;
-    avatarBtns.forEach((btn, n) => btn.classList.toggle('active', n === idx));
-    const btn = avatarBtns[idx];
-    if (btn) {
-      hero.style.setProperty('--hero-hue', `${btn.dataset.hue || 0}deg`);
-      hero.style.setProperty('--hero-sat', btn.dataset.sat || '1');
-    }
-  };
-  avatarBtns.forEach((btn, i) => btn.addEventListener('click', () => applyAvatar(i)));
-
-  // 呼吸浮停切换
-  breatheBtn?.addEventListener('click', () => {
-    const on = hero.classList.toggle('awake');
-    breatheBtn.classList.toggle('active', on);
-    breatheBtn.setAttribute('aria-pressed', String(on));
-  });
 }
 
 function renderAuthView(main) {
@@ -1611,15 +1581,6 @@ function renderAuthView(main) {
     portal === 'leader'
       ? '可建场次、查看实名统计与提交进度、导出匿名反馈单、管理邀请码与成员角色。'
       : '仅可对非本人主讲的场次评分与提建议，无法查看他人评分或姓名。';
-
-  const avatarButtonsHtml = AUTH_ROBOT_ASSETS.avatars
-    .map(
-      (av, i) => `
-        <button type="button" class="auth-avatar-btn ${i === 0 ? 'active' : ''}" data-hue="${av.hue}" data-sat="${av.sat}" ${av.bg ? `style="background:${av.bg}"` : ''} aria-label="切换视觉风格 ${i + 1}">
-          <img src="${av.url}" alt="" decoding="async" />
-        </button>`
-    )
-    .join('');
 
   main.innerHTML = `
     <section class="auth-shell auth-cyber-shell">
@@ -1642,18 +1603,18 @@ function renderAuthView(main) {
         </div>
       </div>
 
-      <div class="auth-cyber-grid">
-        <div class="auth-robot-stage" aria-label="智能评审视觉形象">
-          <div class="auth-ghost-word ghost-top" aria-hidden="true">PEER</div>
-          <div class="auth-ghost-word ghost-bottom" aria-hidden="true">REVIEW</div>
+      <div class="auth-unified-stage">
+        <div class="auth-ghost-word ghost-top" aria-hidden="true">PEER</div>
+        <div class="auth-ghost-word ghost-bottom" aria-hidden="true">REVIEW</div>
 
+        <div class="auth-stage-visual" aria-label="智能评审视觉形象">
           <div class="auth-robot-badge">
             <span class="auth-verified-dot" aria-hidden="true">
               <svg viewBox="0 0 12 12"><path d="M2.2 6.2 4.7 8.5 9.8 3"/></svg>
             </span>
             <div class="auth-robot-badge-text">
               <strong>Lab Peer Review</strong>
-              <span>匿名反馈 · 移动鼠标可透视扫描</span>
+              <span>移动鼠标可透视扫描</span>
             </div>
           </div>
 
@@ -1663,19 +1624,9 @@ function renderAuthView(main) {
               <img class="auth-robot-back" id="auth-robot-back" src="${AUTH_ROBOT_ASSETS.heroBack}" alt="" aria-hidden="true" decoding="async" />
             </div>
           </div>
-
-          <div class="auth-robot-controls">
-            <div class="auth-avatar-dock" aria-label="切换形象色调">
-              ${avatarButtonsHtml}
-            </div>
-            <button type="button" class="auth-breathe-btn active" id="auth-robot-breathe" aria-pressed="true" title="开关悬浮呼吸动效">
-              <span class="auth-breathe-dot"></span>
-              <span>呼吸动效</span>
-            </button>
-          </div>
         </div>
 
-        <div class="card auth-glass-card">
+        <div class="auth-stage-form">
           <div class="auth-card-head">
             <div class="auth-count-pill">
               <strong>论文评议</strong>

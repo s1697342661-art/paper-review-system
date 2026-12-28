@@ -2286,11 +2286,12 @@ body {
 }
 
 /* ==========================================================================
-   v3.3 Login Hero Showcase — Cybernetic Robot Stage + Luminous Glass Auth
+   v3.4 Unified Cybernetic Robot & Glass Auth Stage
+   Single seamless luminous glass container combining robot visual & login
    ========================================================================== */
 
 .auth-shell.auth-cyber-shell {
-  max-width: 1140px;
+  max-width: 1120px;
   margin: 6px auto 24px;
 }
 
@@ -2353,77 +2354,83 @@ body {
   color: var(--text-muted);
 }
 
-/* Two-column main grid: Robot visual showcase on left, Glass Auth card on right */
-.auth-cyber-grid {
+/* Single unified seamless glass stage */
+.auth-unified-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  background:
+    radial-gradient(540px 420px at 28% 44%, rgba(255, 255, 255, 0.78), rgba(226, 239, 251, 0.28) 58%, transparent 78%),
+    linear-gradient(108deg, rgba(235, 245, 254, 0.56) 0%, rgba(246, 251, 255, 0.78) 52%, rgba(255, 255, 255, 0.88) 100%);
+  box-shadow:
+    inset 0 0 32px rgba(255, 255, 255, 0.56),
+    0 18px 48px rgba(34, 62, 92, 0.09);
+  backdrop-filter: blur(22px);
   display: grid;
   grid-template-columns: 1fr;
-  gap: 20px;
-  align-items: center;
-}
-@media (min-width: 920px) {
-  .auth-cyber-grid {
-    grid-template-columns: 1.14fr 0.86fr;
-    gap: 28px;
-  }
-}
-
-/* Left robot showcase stage */
-.auth-robot-stage {
-  position: relative;
-  min-height: 295px;
-  border-radius: 26px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-  background:
-    radial-gradient(circle at 50% 42%, rgba(248, 252, 255, 0.86), rgba(226, 239, 251, 0.35) 56%, transparent 78%);
-  border: 1px solid rgba(255, 255, 255, 0.62);
-  box-shadow:
-    inset 0 0 32px rgba(255, 255, 255, 0.48),
-    0 12px 34px rgba(42, 72, 104, 0.06);
+  align-items: stretch;
   isolation: isolate;
 }
-@media (min-width: 920px) {
-  .auth-robot-stage {
+@media (min-width: 900px) {
+  .auth-unified-stage {
+    grid-template-columns: 1.05fr 0.95fr;
     min-height: 556px;
   }
 }
 
+/* Ambient watermark spanning across the unified canvas */
 .auth-ghost-word {
   position: absolute;
   z-index: 1;
   font-weight: 800;
-  color: rgba(255, 255, 255, 0.56);
+  color: rgba(255, 255, 255, 0.58);
   letter-spacing: -0.05em;
   line-height: 0.82;
   user-select: none;
   pointer-events: none;
 }
 .auth-ghost-word.ghost-top {
-  left: 18px;
-  top: 76px;
-  font-size: clamp(68px, 11vw, 132px);
+  left: 22px;
+  top: 72px;
+  font-size: clamp(68px, 11vw, 136px);
 }
 .auth-ghost-word.ghost-bottom {
-  right: 16px;
-  bottom: 64px;
-  font-size: clamp(54px, 9vw, 110px);
+  left: 28%;
+  bottom: 24px;
+  font-size: clamp(54px, 9.5vw, 118px);
+}
+
+/* Left seamless robot visual half */
+.auth-stage-visual {
+  position: relative;
+  z-index: 2;
+  min-height: 265px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 20px 12px 0;
+}
+@media (min-width: 900px) {
+  .auth-stage-visual {
+    min-height: 556px;
+    padding: 24px 0 0 12px;
+  }
 }
 
 .auth-robot-badge {
   position: absolute;
-  left: 16px;
-  top: 16px;
+  left: 20px;
+  top: 20px;
   z-index: 6;
   display: inline-flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 8px 13px;
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.84);
   backdrop-filter: blur(14px);
   box-shadow: 0 4px 16px rgba(42, 72, 104, 0.06);
 }
@@ -2465,23 +2472,23 @@ body {
 .auth-robot-hero {
   position: relative;
   z-index: 3;
-  width: min(86%, 430px);
-  height: 280px;
-  margin-top: 24px;
+  width: min(88%, 410px);
+  height: 255px;
+  margin-top: 20px;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   pointer-events: none;
 }
-@media (min-width: 920px) {
+@media (min-width: 900px) {
   .auth-robot-hero {
-    width: min(92%, 490px);
-    height: 516px;
-    margin-top: 16px;
+    width: min(98%, 520px);
+    height: 526px;
+    margin-top: 12px;
   }
 }
 .auth-robot-hero.awake {
-  animation: robot-breathe 3.8s ease-in-out infinite;
+  animation: robot-breathe 4s ease-in-out infinite;
 }
 @keyframes robot-breathe {
   0%, 100% { transform: translateY(0); }
@@ -2509,133 +2516,47 @@ body {
 }
 .auth-robot-front {
   z-index: 1;
-  filter: drop-shadow(10px 16px 24px rgba(35, 57, 79, 0.16)) hue-rotate(var(--hero-hue, 0deg)) saturate(var(--hero-sat, 1.08));
-  transition: filter 0.35s ease;
+  filter: drop-shadow(12px 16px 26px rgba(35, 57, 79, 0.16));
 }
 .auth-robot-hero.awake .auth-robot-front {
-  animation: robot-glow 3.8s ease-in-out infinite;
+  animation: robot-glow 4s ease-in-out infinite;
 }
 @keyframes robot-glow {
   50% {
-    filter: drop-shadow(10px 16px 32px rgba(17, 105, 220, 0.24)) hue-rotate(var(--hero-hue, 0deg)) saturate(var(--hero-sat, 1.12));
+    filter: drop-shadow(12px 16px 34px rgba(17, 105, 220, 0.24));
   }
 }
 .auth-robot-back {
   z-index: 2;
   opacity: 0;
   transition: opacity 0.24s ease;
-  mask-image: radial-gradient(150px circle at var(--mx, -999px) var(--my, -999px), #fff 0 58%, rgba(255, 255, 255, 0.45) 78%, transparent 100%);
-  -webkit-mask-image: radial-gradient(150px circle at var(--mx, -999px) var(--my, -999px), #fff 0 58%, rgba(255, 255, 255, 0.45) 78%, transparent 100%);
+  mask-image: radial-gradient(155px circle at var(--mx, -999px) var(--my, -999px), #fff 0 58%, rgba(255, 255, 255, 0.45) 78%, transparent 100%);
+  -webkit-mask-image: radial-gradient(155px circle at var(--mx, -999px) var(--my, -999px), #fff 0 58%, rgba(255, 255, 255, 0.45) 78%, transparent 100%);
 }
 .auth-robot-back.scanning {
   opacity: 1;
 }
 
-/* Bottom floating avatar switcher dock & breathe toggle */
-.auth-robot-controls {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: 14px;
-  z-index: 6;
+/* Right seamlessly integrated glass login panel */
+.auth-stage-form {
+  position: relative;
+  z-index: 4;
+  padding: 24px 22px 26px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  justify-content: center;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.88) 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.82);
 }
-.auth-avatar-dock {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 8px;
-  border-radius: 999px;
-  background: rgba(245, 249, 255, 0.48);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(16px);
-  box-shadow:
-    inset 0 0 12px rgba(255, 255, 255, 0.45),
-    0 6px 20px rgba(42, 72, 104, 0.08);
-}
-.auth-avatar-btn {
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, 0.78);
-  background: rgba(240, 247, 252, 0.72);
-  overflow: hidden;
-  cursor: pointer;
-  transition: transform 0.18s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-@media (min-width: 920px) {
-  .auth-avatar-btn {
-    width: 46px;
-    height: 46px;
+@media (min-width: 900px) {
+  .auth-stage-form {
+    padding: 34px 38px 32px 32px;
+    border-top: none;
+    border-left: 1px solid rgba(255, 255, 255, 0.65);
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.78) 24%, rgba(255, 255, 255, 0.86) 100%);
   }
 }
-.auth-avatar-btn img {
-  width: 112%;
-  height: 112%;
-  object-fit: contain;
-  transform: translate(-5%, -2%);
-  display: block;
-}
-.auth-avatar-btn:hover,
-.auth-avatar-btn.active {
-  border-color: #ffffff;
-  transform: translateY(-2px);
-  box-shadow: 0 0 0 2px rgba(17, 105, 220, 0.25), 0 6px 14px rgba(42, 72, 104, 0.16);
-}
 
-.auth-breathe-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.75);
-  background: rgba(245, 249, 255, 0.65);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  backdrop-filter: blur(14px);
-  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
-}
-.auth-breathe-btn.active {
-  background: linear-gradient(135deg, #0b2b50, #06192f);
-  border-color: transparent;
-  color: #edf6fd;
-  box-shadow: 0 0 0 3px rgba(17, 105, 220, 0.16), 0 6px 18px rgba(6, 25, 47, 0.2);
-}
-.auth-breathe-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.75;
-}
-.auth-breathe-btn.active .auth-breathe-dot {
-  background: #60a5fa;
-  opacity: 1;
-  box-shadow: 0 0 8px rgba(96, 165, 250, 0.85);
-}
-
-/* Right luminous glass auth card */
-.auth-glass-card {
-  width: 100%;
-  padding: 24px 24px 22px;
-  border-radius: 26px;
-  border: 1px solid rgba(255, 255, 255, 0.76);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(239, 247, 253, 0.62));
-  box-shadow:
-    inset 0 0 26px rgba(255, 255, 255, 0.52),
-    0 16px 42px rgba(34, 62, 92, 0.09);
-  backdrop-filter: blur(22px);
-}
 .auth-card-head {
   display: flex;
   align-items: center;
@@ -2668,8 +2589,8 @@ body {
 }
 .auth-privacy-box {
   font-size: 12.5px;
-  background: rgba(255, 255, 255, 0.66);
-  border-color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(255, 255, 255, 0.9);
 }
 
 @media (max-width: 640px) {
@@ -2686,34 +2607,25 @@ body {
   .auth-cyber-feat {
     gap: 5px;
   }
-  .auth-robot-stage {
-    min-height: 252px;
+  .auth-stage-visual {
+    min-height: 230px;
+    padding-top: 14px;
   }
   .auth-robot-hero {
-    height: 238px;
-    margin-top: 16px;
+    height: 224px;
+    margin-top: 12px;
   }
   .auth-robot-badge {
-    left: 10px;
-    top: 10px;
+    left: 12px;
+    top: 12px;
     padding: 6px 10px;
   }
   .auth-robot-badge-text span {
     display: none;
   }
-  .auth-robot-controls {
-    left: 10px;
-    right: 10px;
-    bottom: 10px;
-  }
-  .auth-avatar-btn {
-    width: 32px;
-    height: 32px;
-    border-width: 2px;
-  }
-  .auth-breathe-btn {
-    height: 32px;
-    padding: 0 11px;
-    font-size: 12px;
+  .auth-ghost-word.ghost-bottom {
+    left: auto;
+    right: 14px;
+    bottom: 14px;
   }
 }
