@@ -491,7 +491,7 @@ async function ensureLeaderAdminData(options = {}) {
     const [profilesRes, invitesRes, auditsRes] = await Promise.allSettled([
       db.listProfiles(),
       db.listInviteCodes(),
-      db.listAuditLogs(10)
+      db.listAuditLogs(40)
     ]);
     if (profilesRes.status === 'fulfilled' && Array.isArray(profilesRes.value)) {
       state.profiles = profilesRes.value;
@@ -563,7 +563,7 @@ async function refreshSupabaseData(options = {}) {
         const [profiles, inviteCodes, auditLogs] = await Promise.all([
           db.listProfiles(),
           db.listInviteCodes(),
-          db.listAuditLogs(10)
+          db.listAuditLogs(40)
         ]);
         state.profiles = Array.isArray(profiles) ? profiles : [];
         state.inviteCodes = Array.isArray(inviteCodes) ? inviteCodes : [];
@@ -1037,7 +1037,6 @@ async function openBlindedFeedbackModal(session) {
           colAlign: ['left', 'left', 'left']
         });
         downloadXlsxFile(`匿名反馈单_${sanitizeFilenamePart(session.title)}_${dateStr}.xlsx`, bytes);
-        recordAudit('EXPORT_BLINDED_CSV', 'session', session.id, { count: sheet.totalCount, format: 'xlsx' });
         showToast('已导出匿名反馈单 Excel（WPS / Excel 可直接打开）', 'success');
       });
     }
@@ -2872,7 +2871,6 @@ function renderAnalyticsView(main, session) {
       numericCols: [2, 3, 4, 5, 6, 7, 8]
     });
     downloadXlsxFile(`实名评分汇总_${sanitizeFilenamePart(session.title)}_${dateStr}.xlsx`, bytes);
-    recordAudit('EXPORT_LEADER_CSV', 'session', session.id, { count: rows.length, format: 'xlsx' });
     showToast('已导出实名评分汇总 Excel（WPS / Excel 可直接打开）', 'success');
   });
 }
@@ -3169,7 +3167,9 @@ function renderAdminView(main) {
     )
     .join('');
 
+  const HIDDEN_EXPORT_ACTIONS = new Set(['EXPORT_LEADER_CSV', 'EXPORT_BLINDED_CSV', 'EXPORT_ANONYMOUS_CSV']);
   const auditRows = state.auditLogs
+    .filter((a) => !HIDDEN_EXPORT_ACTIONS.has(String(a.action || '').toUpperCase()))
     .slice(0, 10)
     .map((a) => {
       const actor = a.actor_id ? state.profiles.find((p) => String(p.id) === String(a.actor_id)) : null;
