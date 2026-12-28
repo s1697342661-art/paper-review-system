@@ -31,7 +31,7 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=39';
+} from './charts.js?v=44';
 import { renderQrSvg } from './qr.js';
 import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=25';
 
@@ -52,6 +52,8 @@ const state = {
   auditLogs: [],
   papers: [],
   activeSessionId: null,
+  homeFilter: 'all',
+  homeSelectedSessionId: null,
   draft: {
     sessionId: null,
     scores: createEmptyScores(),
@@ -2051,97 +2053,321 @@ function openSessionsListModal() {
 
 function renderHomeView(main) {
   const leader = isLeader();
-  const cards = state.sessions
-    .map((s) => {
-      const submitted = state.ratings.some(
-        (r) => String(r.session_id) === String(s.id) && String(r.user_id) === String(state.user?.id)
-      );
-      const count = state.ratings.filter((r) => String(r.session_id) === String(s.id)).length;
-      const locked = Boolean(s.weights_locked || count > 0);
-      const speaker = isSessionSpeaker(s);
-      const closed = s.status !== 'collecting';
-      const statusBadge = speaker
-        ? '<span class="badge badge-info">本人主讲</span>'
-        : leader
-          ? `<span class="badge ${closed ? 'badge-closed' : 'badge-collecting'}">${closed ? '已截止' : '收分中'}</span>`
-          : submitted
-            ? '<span class="badge badge-collecting">已提交</span>'
-            : closed
-              ? '<span class="badge badge-closed">已截止</span>'
-              : '<span class="badge badge-warn">待评分</span>';
-      const submittedBadge =
-        leader && !speaker && submitted
-          ? '<span class="badge badge-collecting">已提交</span>'
-          : '';
-      const btnLabel = submitted ? '查看 / 修改评价' : closed || speaker ? '查看场次' : '进入评分';
-      const btnClass = !submitted && !closed && !speaker ? 'btn-primary' : '';
-      const linkedCount = getPapersForSession(s.id).length;
+  const allSessions = state.sessions || [];
+  const collectingCount = allSessions.filter((s) => s.status === 'collecting').length;
+  const closedCount = allSessions.length - collectingCount;
 
-      const cardStatusClass = speaker ? 'status-speaker' : closed ? 'status-closed' : 'status-collecting';
+  const filtered = allSessions.filter((s) => {
+    if (state.homeFilter === 'collecting') return s.status === 'collecting';
+    if (state.homeFilter === 'closed') return s.status !== 'collecting';
+    return true;
+  });
+
+  if (
+    !state.homeSelectedSessionId ||
+    !filtered.some((s) => String(s.id) === String(state.homeSelectedSessionId))
+  ) {
+    const preferred =
+      filtered.find((s) => String(s.id) === String(state.activeSessionId)) ||
+      filtered[0] ||
+      allSessions[0] ||
+      null;
+    state.homeSelectedSessionId = preferred ? preferred.id : null;
+  }
+
+  const active =
+    allSessions.find((s) => String(s.id) === String(state.homeSelectedSessionId)) ||
+    filtered[0] ||
+    null;
+
+  const getMyRating = (sid) =>
+    state.ratings.find(
+      (r) => String(r.session_id) === String(sid) && String(r.user_id) === String(state.user?.id)
+    );
+
+  const activeIndex = active
+    ? allSessions.findIndex((s) => String(s.id) === String(active.id)) + 1
+    : 0;
+  const activeCode = String(activeIndex).padStart(2, '0');
+  const activeRatings = active
+    ? state.ratings.filter((r) => String(r.session_id) === String(active.id))
+    : [];
+  const activeStats = active
+    ? computeSessionStats(active, activeRatings, {
+        profileRoleById: getProfileRoleMap(),
+        profiles: state.profiles
+      })
+    : null;
+  const activeMyRating = active ? getMyRating(active.id) : null;
+  const activeWeights = active?.weights || getDefaultWeights();
+  const activeMyScore = activeMyRating
+    ? computeWeightedScore(activeMyRating.scores, activeWeights)
+    : null;
+  const activeSpeaker = active ? isSessionSpeaker(active) : false;
+  const activeClosed = active ? active.status !== 'collecting' : false;
+  const activeLocked = active ? Boolean(active.weights_locked || activeRatings.length > 0) : false;
+  const activePapers = active ? getPapersForSession(active.id) : [];
+
+  const progressPct =
+    activeStats && activeStats.expectedCount > 0
+      ? Math.min(100, Math.round((activeStats.n / activeStats.expectedCount) * 100))
+      : 0;
+
+  const mySubmittedTotal = allSessions.filter((s) => Boolean(getMyRating(s.id))).length;
+  const myPendingCount = allSessions.filter(
+    (s) => s.status === 'collecting' && !isSessionSpeaker(s) && !getMyRating(s.id)
+  ).length;
+
+  const dimGridHtml = active
+    ? DIMENSIONS.map((d) => {
+        const w = activeWeights[d.key] ?? d.defaultWeight;
+        if (leader && activeStats) {
+          const ds = activeStats.dimensionStats.find((x) => x.key === d.key);
+          const avg = ds?.avg ?? null;
+          const pct = avg !== null ? Math.min(100, Math.round(avg * 10)) : 0;
+          return `
+            <div class="rime-dim-card">
+              <div class="rime-dim-top">
+                <span>${esc(d.shortLabel)}</span>
+                <span class="rime-mono">${esc(w)}%</span>
+              </div>
+              <div class="rime-dim-val">${avg !== null ? avg.toFixed(1) : '—'}</div>
+              <div class="rime-bar-track"><div class="rime-bar-fill" style="width:${pct}%"></div></div>
+            </div>
+          `;
+        }
+        const myVal = activeMyRating?.scores?.[d.key];
+        const hasVal = Number.isFinite(Number(myVal));
+        const pct = hasVal ? Math.min(100, Math.round(Number(myVal) * 10)) : 0;
+        return `
+          <div class="rime-dim-card">
+            <div class="rime-dim-top">
+              <span>${esc(d.shortLabel)}</span>
+              <span class="rime-mono">${esc(w)}%</span>
+            </div>
+            <div class="rime-dim-val">${hasVal ? Number(myVal).toFixed(0) + ' 分' : '待评'}</div>
+            <div class="rime-bar-track"><div class="rime-bar-fill" style="width:${pct}%"></div></div>
+          </div>
+        `;
+      }).join('')
+    : '';
+
+  const queueHtml = filtered
+    .map((s) => {
+      const idx = allSessions.findIndex((x) => String(x.id) === String(s.id)) + 1;
+      const code = String(idx).padStart(2, '0');
+      const isSelected = active && String(s.id) === String(active.id);
+      const closed = s.status !== 'collecting';
+      const speaker = isSessionSpeaker(s);
+      const myR = getMyRating(s.id);
+      const sRatings = state.ratings.filter((r) => String(r.session_id) === String(s.id));
+      const sStats = leader
+        ? computeSessionStats(s, sRatings, {
+            profileRoleById: getProfileRoleMap(),
+            profiles: state.profiles
+          })
+        : null;
+      const statusText = speaker
+        ? '本人主讲'
+        : closed
+          ? '已截止'
+          : myR
+            ? '收分中 · 已交'
+            : '收分中';
+      const rightMeta = leader && sStats
+        ? `均分 ${sStats.formattedAvg} · ${sStats.n}/${sStats.expectedCount}`
+        : myR
+          ? `我的评分 ${computeWeightedScore(myR.scores, s.weights || getDefaultWeights()).toFixed(2)}`
+          : speaker
+            ? '主讲免评'
+            : closed
+              ? '未提交'
+              : '待评分';
+
       return `
-        <article class="paper-card ${cardStatusClass}">
-          <div class="paper-card-main">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-              <h3 class="paper-card-title" style="margin:0;">${esc(s.title)}</h3>
-              ${statusBadge}
-              ${submittedBadge}
-              ${leader && locked ? '<span class="badge badge-warn">权重锁定</span>' : ''}
-            </div>
-            <div class="paper-card-meta">
-              <span>主讲人：<strong>${esc(s.speaker_name)}</strong></span>
-              <span>时间：${esc(formatDateTime(s.scheduled_at))}</span>
-              ${s.venue ? `<span>地点：${esc(s.venue)}</span>` : ''}
-              ${leader ? `<span>已收评分：<strong>${count} 份</strong></span>` : ''}
-              ${
-                linkedCount > 0
-                  ? leader
-                    ? `<button type="button" class="auth-text-link" style="font-size:12px;padding:0;" data-home-open-pdf="${esc(s.id)}">查看本场论文 PDF（${linkedCount}）</button>`
-                    : `<span class="badge badge-info">含论文 PDF（${linkedCount}）</span>`
-                  : ''
-              }
-            </div>
+        <button type="button" class="rime-queue-item ${isSelected ? 'active' : ''}" data-rime-select="${esc(s.id)}">
+          <div class="rime-queue-top">
+            <span class="rime-mono rime-queue-code">#${code} · ${esc(formatShortMonthDay(s.scheduled_at))}</span>
+            <span class="rime-queue-pill ${!closed ? 'live' : ''}">${esc(statusText)}</span>
           </div>
-          <div class="paper-card-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm ${btnClass}" data-home-open-session="${esc(s.id)}">${btnLabel}</button>
-            ${
-              leader
-                ? `
-                  <button type="button" class="btn btn-sm" data-edit-session="${esc(s.id)}">编辑</button>
-                  <button type="button" class="btn btn-sm" data-toggle-status="${esc(s.id)}">${closed ? '重新开放收分' : '截止收分'}</button>
-                  <button type="button" class="btn btn-sm btn-ghost" style="color:var(--danger);" data-del-session="${esc(s.id)}" ${state.sessions.length <= 1 ? 'disabled title="至少保留一场分享"' : ''}>删除</button>
-                `
-                : ''
-            }
+          <div class="rime-queue-title">${esc(s.title)}</div>
+          <div class="rime-queue-foot">
+            <span>主讲：${esc(s.speaker_name)}</span>
+            <span class="rime-mono">${esc(rightMeta)}</span>
           </div>
-        </article>
+        </button>
       `;
     })
     .join('');
 
-  const collectingCount = state.sessions.filter((s) => s.status === 'collecting').length;
+  const primaryBtnLabel = activeMyRating
+    ? '查看 / 修改我的评分'
+    : activeClosed || activeSpeaker
+      ? '查看本场详情'
+      : '立即进入评分';
+
   main.innerHTML = `
-    <div class="card">
-      <div class="home-hero">
+    <div class="rime-home">
+      <div class="rime-topbar">
         <div>
-          <div class="rb-shiny-eyebrow">AURORA PEER REVIEW · INTELLIGENT LAB WORKSPACE</div>
-          <div class="home-hero-pills">
-            <span class="badge badge-info">共 ${state.sessions.length} 场</span>
-            <span class="badge badge-collecting">收分中 ${collectingCount} 场</span>
-          </div>
-          <h2 class="card-title">论文分享主页</h2>
-          <p class="card-subtitle">${
+          <h2 class="rime-page-title">论文分享工作台</h2>
+          <p class="rime-page-sub">${
             leader
-              ? `点击任意场次即可评分或查看详情；可在此直接新建、编辑、截止或删除场次，已有评分自动锁定权重`
-              : `点击任意场次即可进入评分、修改已提交评价或查看对应论文 PDF`
+              ? '选择右侧任意场次查看六维实时概况，可快捷新建、扫码投屏或管理收分状态'
+              : '选择任意场次查看论文信息与维度权重，进入匿名评分或修改已提交评价'
           }</p>
         </div>
-        ${leader ? '<button type="button" class="btn btn-primary btn-sm" id="btn-new-session">+ 新建场次</button>' : ''}
+
+        <div class="rime-topbar-right">
+          <div class="rime-filter-bar" role="tablist" aria-label="场次状态筛选">
+            <button type="button" class="rime-filter-btn ${state.homeFilter === 'all' ? 'active' : ''}" data-rime-filter="all">全部场次 (${allSessions.length})</button>
+            <button type="button" class="rime-filter-btn ${state.homeFilter === 'collecting' ? 'active' : ''}" data-rime-filter="collecting">收分中 (${collectingCount})</button>
+            <button type="button" class="rime-filter-btn ${state.homeFilter === 'closed' ? 'active' : ''}" data-rime-filter="closed">已截止 (${closedCount})</button>
+          </div>
+          ${leader ? '<button type="button" class="btn btn-primary btn-sm rime-new-btn" id="btn-new-session">+ 新建场次</button>' : ''}
+        </div>
       </div>
-      <div class="paper-list">
-        ${cards || '<p class="empty-state">当前还没有任何论文分享场次。</p>'}
+
+      <div class="rime-kpi-grid">
+        <div class="rime-kpi-card">
+          <div class="rime-kpi-head"><span>场次总览</span><span class="rime-mono">/01</span></div>
+          <div class="rime-kpi-val">${allSessions.length} <small>场</small></div>
+          <div class="rime-kpi-note live-text">● ${collectingCount} 场收分进行中</div>
+        </div>
+        ${
+          leader
+            ? `
+          <div class="rime-kpi-card">
+            <div class="rime-kpi-head"><span>当前场次加权均分</span><span class="rime-mono">/02</span></div>
+            <div class="rime-kpi-val">${activeStats ? activeStats.formattedAvg : '—'}</div>
+            <div class="rime-kpi-note">${activeStats ? `标准差 σ = ${activeStats.formattedStd} · n = ${activeStats.n}` : '暂无场次'}</div>
+          </div>
+          <div class="rime-kpi-card">
+            <div class="rime-kpi-head"><span>本场提交进度</span><span class="rime-mono">/03</span></div>
+            <div class="rime-kpi-val">${activeStats ? `${activeStats.n} / ${activeStats.expectedCount}` : '—'}</div>
+            <div class="rime-bar-track" style="margin-top:8px;"><div class="rime-bar-fill" style="width:${progressPct}%"></div></div>
+          </div>
+        `
+            : `
+          <div class="rime-kpi-card">
+            <div class="rime-kpi-head"><span>我已完成评分</span><span class="rime-mono">/02</span></div>
+            <div class="rime-kpi-val">${mySubmittedTotal} <small>场</small></div>
+            <div class="rime-kpi-note">对主讲人及其他成员严格匿名</div>
+          </div>
+          <div class="rime-kpi-card">
+            <div class="rime-kpi-head"><span>待我评分场次</span><span class="rime-mono">/03</span></div>
+            <div class="rime-kpi-val">${myPendingCount} <small>场</small></div>
+            <div class="rime-kpi-note">${myPendingCount > 0 ? '点击下方场次即可快速打分' : '当前收分场次已全部完成'}</div>
+          </div>
+        `
+        }
+        <div class="rime-kpi-card">
+          <div class="rime-kpi-head"><span>本场我的状态</span><span class="rime-mono">/04</span></div>
+          <div class="rime-kpi-val sm">${
+            !active
+              ? '—'
+              : activeSpeaker
+                ? '本人主讲'
+                : activeMyScore !== null
+                  ? `已交 · ${activeMyScore.toFixed(2)}`
+                  : activeClosed
+                    ? '已截止'
+                    : '待我评分'
+          }</div>
+          <div class="rime-kpi-note accent-text">${active ? `主讲人：${esc(active.speaker_name)}` : '请选择场次'}</div>
+        </div>
       </div>
+
+      ${
+        !active
+          ? `<div class="card"><p class="empty-state">${allSessions.length === 0 ? '当前还没有任何论文分享场次。' : '当前筛选条件下暂无场次。'}</p></div>`
+          : `
+        <div class="rime-bento-grid">
+          <section class="rime-detail-card">
+            <div>
+              <div class="rime-detail-top">
+                <div class="rime-detail-badges">
+                  <span class="rime-code-pill">场次 #${activeCode}</span>
+                  <span class="badge ${activeSpeaker ? 'badge-info' : activeClosed ? 'badge-closed' : 'badge-collecting'}">
+                    ${activeSpeaker ? '本人主讲' : activeClosed ? '已截止收分' : '收集评分中'}
+                  </span>
+                  ${leader && activeLocked ? '<span class="badge badge-warn">权重锁定</span>' : ''}
+                </div>
+                <span class="rime-mono rime-detail-meta">主讲：${esc(active.speaker_name)} · ${esc(formatDateTime(active.scheduled_at))}${active.venue ? ` · ${esc(active.venue)}` : ''}</span>
+              </div>
+
+              <h3 class="rime-detail-title">${esc(active.title)}</h3>
+              <p class="rime-detail-hint">${
+                leader
+                  ? '六维度实时均分与权重分布（选中右侧不同场次可即时联动切换）'
+                  : activeMyRating
+                    ? '以下为你本场已提交的六维打分（截止前随时可修改覆盖）'
+                    : '以下为本场六维度评分权重预览，点击下方按钮进入匿名打分'
+              }</p>
+
+              <div class="rime-dim-grid">${dimGridHtml}</div>
+            </div>
+
+            <div class="rime-detail-actions">
+              <div class="toolbar-row">
+                <button type="button" class="btn btn-primary" data-home-open-session="${esc(active.id)}">${primaryBtnLabel}</button>
+                ${
+                  activePapers.length > 0
+                    ? `<button type="button" class="btn btn-secondary btn-sm" data-home-open-pdf="${esc(active.id)}">查看论文 PDF（${activePapers.length}）</button>`
+                    : ''
+                }
+                ${
+                  leader
+                    ? `
+                      <button type="button" class="btn btn-secondary btn-sm" data-home-qr="${esc(active.id)}">扫码投屏</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-home-blind="${esc(active.id)}">匿名反馈单</button>
+                    `
+                    : ''
+                }
+              </div>
+              ${
+                leader
+                  ? `
+                <div class="toolbar-row">
+                  <button type="button" class="btn btn-sm" data-edit-session="${esc(active.id)}">编辑场次</button>
+                  <button type="button" class="btn btn-sm" data-toggle-status="${esc(active.id)}">${activeClosed ? '重新开放收分' : '截止收分'}</button>
+                  <button type="button" class="btn btn-sm btn-ghost" style="color:var(--danger);" data-del-session="${esc(active.id)}" ${allSessions.length <= 1 ? 'disabled title="至少保留一场分享"' : ''}>删除</button>
+                </div>
+              `
+                  : ''
+              }
+            </div>
+          </section>
+
+          <aside class="rime-queue-col" aria-label="分享场次队列">
+            <div class="rime-queue-head">
+              <span>分享场次队列（点击切换）</span>
+              <span class="rime-mono">${filtered.length} ITEMS</span>
+            </div>
+            <div class="rime-queue-list">
+              ${queueHtml || '<p class="empty-state">该状态下暂无场次</p>'}
+            </div>
+          </aside>
+        </div>
+      `
+      }
     </div>
   `;
+
+  main.querySelectorAll('[data-rime-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.homeFilter = btn.dataset.rimeFilter;
+      renderHomeView(main);
+    });
+  });
+
+  main.querySelectorAll('[data-rime-select]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.homeSelectedSessionId = btn.dataset.rimeSelect;
+      state.activeSessionId = btn.dataset.rimeSelect;
+      renderHomeView(main);
+    });
+  });
 
   main.querySelectorAll('[data-home-open-session]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2155,20 +2381,34 @@ function renderHomeView(main) {
     });
   });
 
+  main.querySelectorAll('[data-home-open-pdf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const linked = getPapersForSession(btn.dataset.homeOpenPdf);
+      if (linked.length === 1) {
+        openPaperPdf(linked[0]);
+      } else {
+        state.view = 'papers';
+        render();
+      }
+    });
+  });
+
   if (leader) {
-    main.querySelectorAll('[data-home-open-pdf]').forEach((btn) => {
+    main.querySelector('#btn-new-session')?.addEventListener('click', () => openSessionEditorModal(null));
+
+    main.querySelectorAll('[data-home-qr]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const linked = getPapersForSession(btn.dataset.homeOpenPdf);
-        if (linked.length === 1) {
-          openPaperPdf(linked[0]);
-        } else {
-          state.view = 'papers';
-          render();
-        }
+        const s = state.sessions.find((x) => String(x.id) === btn.dataset.homeQr);
+        if (s) openQrModal(s);
       });
     });
 
-    main.querySelector('#btn-new-session')?.addEventListener('click', () => openSessionEditorModal(null));
+    main.querySelectorAll('[data-home-blind]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = state.sessions.find((x) => String(x.id) === btn.dataset.homeBlind);
+        if (s) openBlindedFeedbackModal(s);
+      });
+    });
 
     main.querySelectorAll('[data-edit-session]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2214,10 +2454,12 @@ function renderHomeView(main) {
             state.sessions = state.sessions.filter((x) => String(x.id) !== String(s.id));
             state.ratings = state.ratings.filter((r) => String(r.session_id) !== String(s.id));
             state.activeSessionId = state.sessions[0]?.id || null;
+            state.homeSelectedSessionId = state.activeSessionId;
             persistSandboxState();
           } else {
             await db.deleteSession(s.id);
             await refreshSupabaseData();
+            state.homeSelectedSessionId = state.activeSessionId;
           }
           await recordAudit('DELETE_SESSION', 'session', s.id, { title: s.title });
           render();
@@ -2641,8 +2883,11 @@ function renderAnalyticsView(main, session) {
   // 组长视角：完整统计分析 + 实名核对表
   const tagHtml = stats.tagCounts.length
     ? stats.tagCounts
-        .map((t) => `<span class="badge badge-info">${esc(t.tag)} ×${t.count}</span>`)
-        .join(' ')
+        .map(
+          (t) =>
+            `<span class="tag-cloud-pill ${t.count >= 2 ? 'hot' : ''}"><span>${esc(t.tag)}</span><em class="tag-cloud-count">×${t.count}</em></span>`
+        )
+        .join('')
     : '<span class="muted" style="font-size:13px;">暂无快捷标签</span>';
 
   const shortDimMap = {
@@ -2690,7 +2935,7 @@ function renderAnalyticsView(main, session) {
 
     ${stats.lowSampleWarning ? `<div class="alert alert-warn"><strong>低样本提示：</strong>${esc(stats.lowSampleWarning)}（当前已自动按 1 位小数呈现，防止过度解读精确度）。</div>` : ''}
 
-    <div class="grid-kpi" style="margin-bottom:16px;">
+    <div class="grid-kpi cols-3" style="margin-bottom:16px;">
       <div class="kpi-box">
         <div class="kpi-label">加权均分（± σ）</div>
         <div class="kpi-value">${stats.formattedAvg}</div>
@@ -2702,11 +2947,6 @@ function renderAnalyticsView(main, session) {
         <div class="kpi-note">成员 ${stats.submittedMemberCount} 份 · 组长 ${stats.submittedLeaderCount} 份</div>
       </div>
       <div class="kpi-box">
-        <div class="kpi-label">历史均分（不含本场）</div>
-        <div class="kpi-value">${historical.avg !== null ? historical.avg.toFixed(stats.decimals) : '—'}</div>
-        <div class="kpi-note">${historical.sessionCount > 0 ? `共 ${historical.sessionCount} 场${delta !== null ? ` · 较历史 ${delta >= 0 ? '+' : ''}${delta.toFixed(stats.decimals)}` : ''}` : '暂无其他历史场次'}</div>
-      </div>
-      <div class="kpi-box">
         <div class="kpi-label">最需关注维度（加权）</div>
         <div class="kpi-value" style="font-size:18px;">${stats.topAttention ? esc(stats.topAttention.shortLabel) : '—'}</div>
         <div class="kpi-note">${stats.topAttention ? `影响值 ${stats.topAttention.weightedImpact.toFixed(2)} = (10−${stats.topAttention.avg.toFixed(1)})×${stats.topAttention.weight}%` : '暂无数据'}</div>
@@ -2714,16 +2954,16 @@ function renderAnalyticsView(main, session) {
     </div>
 
     <div class="grid-2 equal" style="margin-bottom:16px;">
-      <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px;">六维度均分雷达图</h3>
+      <div class="card radar-card">
+        <h3 class="card-title" style="margin-bottom:8px;">六维度均分雷达图</h3>
         ${renderRadarChartSvg(stats.dimensionStats)}
       </div>
       <div class="card">
         <h3 class="card-title" style="margin-bottom:10px;">加权总分分布</h3>
         ${renderDistributionChartSvg(stats.distribution, stats.n)}
         <div class="divider"></div>
-        <h4 style="margin:0 0 8px;font-size:13.5px;">高频标签汇总</h4>
-        <div>${tagHtml}</div>
+        <h4 style="margin:0 0 10px;font-size:13.5px;">高频标签汇总</h4>
+        <div class="tag-summary-cloud">${tagHtml}</div>
       </div>
     </div>
 
@@ -3740,27 +3980,8 @@ function renderPapersView(main) {
   });
 }
 
-function bindGlobalSpotlight() {
-  if (window.__rbSpotlightBound) return;
-  window.__rbSpotlightBound = true;
-  document.addEventListener(
-    'pointermove',
-    (e) => {
-      if (!document.body.classList.contains('rb-aurora-mode')) return;
-      const card = e.target?.closest?.('.card, .paper-card, .kpi-box, .dimension-card, .session-bar');
-      if (!card) return;
-      const r = card.getBoundingClientRect();
-      card.style.setProperty('--sx', `${(e.clientX - r.left).toFixed(1)}px`);
-      card.style.setProperty('--sy', `${(e.clientY - r.top).toFixed(1)}px`);
-    },
-    { passive: true }
-  );
-}
-
 function render() {
-  const isLoggedIn = Boolean(state.user && state.profile && !isRemovedUser());
-  document.body.classList.toggle('rb-aurora-mode', isLoggedIn);
-  if (isLoggedIn) bindGlobalSpotlight();
+  document.body.classList.remove('rb-aurora-mode');
 
   renderSetupBanner();
   renderHeader();
