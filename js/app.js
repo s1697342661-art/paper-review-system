@@ -31,7 +31,7 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=5.0';
+} from './charts.js?v=5.1';
 import { renderQrSvg } from './qr.js';
 import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=25';
 
@@ -1679,8 +1679,8 @@ function renderHeader() {
 }
 
 const AUTH_ROBOT_ASSETS = {
-  heroFront: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/658f62c6-fdb2-41b9-aa0f-10837f9e72cb.png',
-  heroBack: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260914_123603_5ac5732a-900b-4919-9d9c-3c454194b0a5.png'
+  heroFront: './assets/robot-front.png?v=5.1',
+  heroBack: './assets/robot-back.png?v=5.1'
 };
 
 function bindAuthRobotInteractions(container) {
@@ -2027,7 +2027,7 @@ function renderAuthView(main) {
   } else {
     mount.innerHTML = `
       <form id="recover-form">
-        <p class="hint" style="margin-top:0;">本系统不提供管理员重置为固定弱密码功能。输入注册邮箱后，Supabase 将发送一次性自助重置链接。</p>
+        <p class="hint" style="margin-top:0;">输入注册邮箱后，系统将向您发送一次性密码重置链接，打开邮件即可自助设置新密码。</p>
         <div class="field">
           <label for="rc-email">注册邮箱</label>
           <input id="rc-email" class="input" type="email" required placeholder="you@university.edu.cn" />

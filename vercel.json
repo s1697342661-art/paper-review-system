@@ -4,7 +4,7 @@
   "trailingSlash": false,
   "rewrites": [
     {
-      "source": "/((?!css/|js/|supabase/|tests/|favicon\\.ico|robots\\.txt).*)",
+      "source": "/((?!assets/|css/|js/|supabase/|tests/|favicon\\.ico|robots\\.txt).*)",
       "destination": "/index.html"
     }
   ],
