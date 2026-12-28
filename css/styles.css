@@ -3205,3 +3205,238 @@ body.rb-aurora-mode .feedback-list li::-webkit-scrollbar-thumb {
     border-color: #cbd5e1 !important;
   }
 }
+
+/* ==========================================================================
+   v3.9 Unified Deep-Space Aurora Theme Across Login & Post-Login Workspace
+   Makes login page seamlessly match the post-login React Bits dark aurora UI
+   ========================================================================== */
+
+body {
+  --bg: #090d16;
+  --surface: rgba(15, 23, 42, 0.74);
+  --surface-solid: #0f172a;
+  --surface-subtle: rgba(30, 41, 59, 0.68);
+  --border: rgba(148, 163, 184, 0.18);
+  --border-strong: rgba(148, 163, 184, 0.32);
+  --text: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --primary: #38bdf8;
+  --primary-hover: #7dd3fc;
+  --primary-soft: rgba(56, 189, 248, 0.14);
+  --primary-border: rgba(56, 189, 248, 0.34);
+  --accent-blue: #38bdf8;
+
+  background-color: #090d16;
+  background-image:
+    radial-gradient(780px 440px at 14% -6%, rgba(56, 189, 248, 0.19), transparent 66%),
+    radial-gradient(720px 420px at 88% 4%, rgba(129, 140, 248, 0.2), transparent 66%),
+    radial-gradient(640px 420px at 50% 106%, rgba(56, 189, 248, 0.08), transparent 70%),
+    linear-gradient(145deg, #080c15 0%, #0d1323 52%, #0a101d 100%);
+  background-attachment: fixed;
+  color: var(--text);
+}
+
+/* Match header & footer on login page with post-login aurora chrome */
+.app-header {
+  background: rgba(9, 13, 22, 0.78);
+  backdrop-filter: blur(20px);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+}
+.app-header::before {
+  content: "";
+  display: block;
+  height: 2px;
+  width: 100%;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.1) 0%, #38bdf8 35%, #818cf8 65%, rgba(129, 140, 248, 0.1) 100%);
+}
+.brand-mark {
+  background: linear-gradient(135deg, #38bdf8 0%, #818cf8 100%);
+  color: #061121;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
+}
+.brand-title {
+  color: #f8fafc;
+}
+.brand-sub {
+  color: #94a3b8;
+}
+.app-footer {
+  background: rgba(9, 13, 22, 0.78);
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  color: #94a3b8;
+}
+.footer-shield {
+  color: #38bdf8;
+}
+.skeleton-hero,
+.skeleton-card {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.18);
+}
+.skeleton-line {
+  background: linear-gradient(90deg, rgba(30, 41, 59, 0.7) 25%, rgba(51, 65, 85, 0.85) 50%, rgba(30, 41, 59, 0.7) 75%);
+  background-size: 200% 100%;
+}
+
+/* Deep-space Aurora Login Headline & Feature Index */
+.auth-cyber-headline {
+  color: #f8fafc;
+}
+.auth-chain-svg path {
+  fill: #38bdf8;
+}
+.auth-cyber-features {
+  color: #e2e8f0;
+}
+.auth-cyber-feat em {
+  color: #38bdf8;
+}
+
+/* Unified Dark Aurora Robot Stage (Silver-white android pops over aurora halo) */
+.auth-unified-stage {
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  background:
+    radial-gradient(560px 440px at 26% 48%, rgba(56, 189, 248, 0.24) 0%, rgba(129, 140, 248, 0.12) 48%, transparent 74%),
+    radial-gradient(480px 380px at 82% 24%, rgba(129, 140, 248, 0.16) 0%, transparent 70%),
+    linear-gradient(125deg, rgba(13, 20, 38, 0.84) 0%, rgba(15, 23, 42, 0.78) 54%, rgba(11, 17, 32, 0.88) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 64px rgba(0, 0, 0, 0.48),
+    0 0 40px rgba(56, 189, 248, 0.08);
+  backdrop-filter: blur(20px);
+}
+.auth-ghost-word {
+  color: rgba(226, 232, 240, 0.06);
+}
+.auth-robot-front {
+  filter: drop-shadow(0 14px 32px rgba(56, 189, 248, 0.22));
+}
+.auth-robot-hero.awake .auth-robot-front {
+  animation: robot-glow-dark 4s ease-in-out infinite;
+}
+@keyframes robot-glow-dark {
+  50% {
+    filter: drop-shadow(0 16px 40px rgba(56, 189, 248, 0.36));
+  }
+}
+
+/* Borderless Dark Aurora Form Controls on Login Page */
+.auth-count-pill {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  color: #e0f2fe;
+  box-shadow: 0 0 20px rgba(56, 189, 248, 0.14);
+}
+.auth-count-pill small {
+  color: #7dd3fc;
+}
+.auth-card-sub {
+  color: #94a3b8;
+}
+.auth-privacy-box {
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+.auth-portal-tabs {
+  background: rgba(9, 13, 22, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.auth-portal-tab {
+  color: #cbd5e1;
+}
+.auth-portal-tab:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+.auth-portal-tab.active[data-auth-tab="member-login"],
+.auth-portal-tab.active[data-auth-tab="leader-login"] {
+  background: linear-gradient(135deg, #38bdf8 0%, #818cf8 100%);
+  color: #061121;
+  border-color: transparent;
+  box-shadow: 0 4px 18px rgba(56, 189, 248, 0.28);
+}
+.auth-stage-form .auth-role-summary {
+  background: rgba(15, 23, 42, 0.52);
+  border-color: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+.auth-stage-form .auth-role-summary.leader {
+  background: rgba(129, 140, 248, 0.14);
+  border-color: rgba(129, 140, 248, 0.32);
+  color: #e0e7ff;
+}
+.auth-stage-form .field label {
+  color: #e2e8f0;
+}
+.auth-stage-form .input,
+.auth-stage-form .select,
+.auth-stage-form .textarea {
+  background: rgba(9, 13, 22, 0.72);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #f8fafc;
+  box-shadow: none;
+}
+.auth-stage-form .input::placeholder,
+.auth-stage-form .textarea::placeholder {
+  color: #64748b;
+}
+.auth-stage-form .input:focus,
+.auth-stage-form .select:focus,
+.auth-stage-form .textarea:focus {
+  background: rgba(9, 13, 22, 0.92);
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+}
+.auth-stage-form .btn-primary {
+  background: linear-gradient(135deg, #38bdf8 0%, #818cf8 100%);
+  border-color: transparent;
+  color: #061121;
+  font-weight: 700;
+  box-shadow: 0 6px 20px rgba(56, 189, 248, 0.28);
+}
+.auth-stage-form .btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #7dd3fc 0%, #a5b4fc 100%);
+  color: #061121;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2), 0 8px 24px rgba(56, 189, 248, 0.36);
+}
+.auth-stage-form .auth-secondary-links {
+  border-top-color: rgba(148, 163, 184, 0.2);
+}
+.auth-stage-form .auth-text-link {
+  color: #7dd3fc;
+}
+.auth-stage-form .auth-text-link.active {
+  background: rgba(56, 189, 248, 0.16);
+  color: #e0f2fe;
+}
+.auth-stage-form .auth-divider-dot {
+  color: #64748b;
+}
+.auth-stage-form .alert-warn {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.32);
+  color: #fde68a;
+}
+.auth-stage-form .alert-danger {
+  background: rgba(251, 113, 133, 0.14);
+  border-color: rgba(251, 113, 133, 0.34);
+  color: #fecdd3;
+}
+.auth-stage-form .alert-success {
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.3);
+  color: #a7f3d0;
+}
+.auth-stage-form .btn {
+  background: rgba(30, 41, 59, 0.78);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #e2e8f0;
+}
+.auth-stage-form .btn-primary {
+  background: linear-gradient(135deg, #38bdf8 0%, #818cf8 100%);
+  border-color: transparent;
+  color: #061121;
+}
