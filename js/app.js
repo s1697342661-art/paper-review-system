@@ -1070,9 +1070,9 @@ function openSessionEditorModal(existingSession = null) {
       const isSpk = initialSpeakerId !== '' && initialSpeakerId === String(p.id);
       const isChecked = !isSpk && ((!isEdit && p.status !== 'removed') || (isEdit && expectedIds.has(String(p.id))));
       return `
-      <label data-voter-label="${esc(p.id)}" style="display:inline-flex;align-items:center;gap:5px;margin-right:12px;margin-bottom:4px;font-size:13px;">
+      <label data-voter-label="${esc(p.id)}" style="display:${isSpk ? 'none' : 'inline-flex'};align-items:center;gap:5px;margin-right:12px;margin-bottom:4px;font-size:13px;">
         <input type="checkbox" name="expected_voter" value="${esc(p.id)}" ${isChecked ? 'checked' : ''} ${locked || isSpk ? 'disabled' : ''} />
-        <span>${esc(p.full_name)}</span>${p.status === 'removed' ? '<span class="muted">（已移出）</span>' : ''}<span class="muted speaker-auto-tag" ${isSpk ? '' : 'hidden'}>（主讲）</span>
+        <span>${esc(p.full_name)}</span>${p.status === 'removed' ? '<span class="muted">（已移出）</span>' : ''}
       </label>
     `;
     })
@@ -1091,7 +1091,7 @@ function openSessionEditorModal(existingSession = null) {
     title: isEdit ? '编辑分享场次' : '新建论文分享场次',
     wide: true,
     bodyHtml: `
-      <form id="session-editor-form">
+      <form id="session-editor-form" novalidate>
         <div class="field">
           <label for="se-title">论文标题 *</label>
           <input id="se-title" class="input" required value="${esc(existingSession?.title || '')}" placeholder="例如：FlashAttention: Fast and Memory-Efficient Exact Attention" />
@@ -1143,10 +1143,11 @@ function openSessionEditorModal(existingSession = null) {
         </div>
 
         <div class="field">
-          <label>应评名单（全都不勾 = 默认所有在组非主讲成员均可评分；勾选后仅限勾中成员评分，产生首份评分后自动锁定）</label>
+          <label>应评名单（已自动排除主讲人；全都不勾 = 默认所有在组非主讲成员均可评分，产生首份评分后自动锁定）</label>
           <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;">
             ${voterChecks || '<span class="muted">暂无成员列表</span>'}
           </div>
+          <p id="se-voter-excluded-note" class="muted" style="font-size:12px;margin:4px 0 0;"></p>
         </div>
 
         <div class="divider"></div>
@@ -1164,22 +1165,34 @@ function openSessionEditorModal(existingSession = null) {
     `,
     onMount(dialog) {
       const form = dialog.querySelector('#session-editor-form');
+      const speakerNameInput = dialog.querySelector('#se-speaker-name');
       const speakerSelect = dialog.querySelector('#se-speaker-uid');
+      const excludedNote = dialog.querySelector('#se-voter-excluded-note');
       let prevSpeakerId = String(existingSession?.speaker_user_id || '');
+      let lastAutoFilledName = '';
+
       const syncSpeakerVoterExclusion = () => {
-        if (locked || !speakerSelect) return;
+        if (!speakerSelect) return;
         const currentSpeakerId = String(speakerSelect.value || '');
+        const matchedProfile = state.profiles.find((p) => String(p.id) === currentSpeakerId);
+
+        if (excludedNote) {
+          excludedNote.textContent = matchedProfile
+            ? `已自动从应评名单中剔除主讲人：${matchedProfile.full_name}`
+            : '选择或输入主讲人后，系统会自动将其从应评名单中剔除';
+        }
+        if (locked) return;
+
         dialog.querySelectorAll('input[name="expected_voter"]').forEach((cb) => {
           const id = String(cb.value);
           const label = cb.closest('[data-voter-label]');
-          const tag = label?.querySelector('.speaker-auto-tag');
           if (currentSpeakerId && id === currentSpeakerId) {
             cb.checked = false;
             cb.disabled = true;
-            if (tag) tag.hidden = false;
+            if (label) label.style.display = 'none';
           } else {
             cb.disabled = false;
-            if (tag) tag.hidden = true;
+            if (label) label.style.display = 'inline-flex';
             if (prevSpeakerId && id === prevSpeakerId && currentSpeakerId !== prevSpeakerId) {
               cb.checked = !isEdit;
             }
@@ -1187,28 +1200,92 @@ function openSessionEditorModal(existingSession = null) {
         });
         prevSpeakerId = currentSpeakerId;
       };
-      speakerSelect?.addEventListener('change', syncSpeakerVoterExclusion);
+
+      // 选择主讲人账号时：自动回填主讲人姓名 + 剔除应评名单
+      speakerSelect?.addEventListener('change', () => {
+        const picked = state.profiles.find((p) => String(p.id) === String(speakerSelect.value));
+        if (picked && speakerNameInput) {
+          const curName = speakerNameInput.value.trim();
+          if (!curName || curName === lastAutoFilledName) {
+            speakerNameInput.value = picked.full_name;
+            lastAutoFilledName = picked.full_name;
+          }
+        }
+        syncSpeakerVoterExclusion();
+      });
+
+      // 输入主讲人姓名时：若匹配组内成员则自动绑定主讲人账号并从应评名单中剔除
+      speakerNameInput?.addEventListener('input', () => {
+        if (locked || !speakerSelect) return;
+        const typed = speakerNameInput.value.trim();
+        if (!typed) return;
+        const matched = state.profiles.find(
+          (p) => p.status !== 'removed' && String(p.full_name || '').trim() === typed
+        );
+        if (matched && String(speakerSelect.value) !== String(matched.id)) {
+          speakerSelect.value = matched.id;
+          syncSpeakerVoterExclusion();
+        }
+      });
+
       syncSpeakerVoterExclusion();
+
+      const focusFieldWithError = (el, msg) => {
+        showToast(msg, 'error', 5000);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          setTimeout(() => el.focus?.(), 120);
+        }
+      };
+
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const title = dialog.querySelector('#se-title').value.trim();
-        const speaker_name = dialog.querySelector('#se-speaker-name').value.trim();
-        const speaker_user_id = locked
-          ? existingSession.speaker_user_id
-          : (dialog.querySelector('#se-speaker-uid').value || '');
-        if (!speaker_user_id) {
-          showToast('请选择主讲人账号，避免主讲人误评自己', 'error');
+        const titleEl = dialog.querySelector('#se-title');
+        const title = titleEl.value.trim();
+        if (!title) {
+          focusFieldWithError(titleEl, '请填写论文标题');
           return;
         }
-        const rawScheduled = dialog.querySelector('#se-scheduled-at').value;
-        const scheduledDate = rawScheduled ? new Date(rawScheduled) : new Date();
+        const speaker_name = speakerNameInput.value.trim();
+        if (!speaker_name) {
+          focusFieldWithError(speakerNameInput, '请填写主讲人姓名');
+          return;
+        }
+        // 提交前再次尝试按姓名自动匹配主讲人账号
+        if (!locked && speakerSelect && !speakerSelect.value) {
+          const matched = state.profiles.find(
+            (p) => p.status !== 'removed' && String(p.full_name || '').trim() === speaker_name
+          );
+          if (matched) {
+            speakerSelect.value = matched.id;
+            syncSpeakerVoterExclusion();
+          }
+        }
+        const speaker_user_id = locked
+          ? existingSession.speaker_user_id
+          : (speakerSelect?.value || '');
+        if (!speaker_user_id) {
+          focusFieldWithError(speakerSelect, '请选择「绑定主讲人账号」，避免主讲人误评自己');
+          return;
+        }
+        const scheduledEl = dialog.querySelector('#se-scheduled-at');
+        const rawScheduled = scheduledEl.value;
+        if (!rawScheduled) {
+          focusFieldWithError(scheduledEl, '请选择分享时间');
+          return;
+        }
+        const scheduledDate = new Date(rawScheduled);
         if (Number.isNaN(scheduledDate.getTime())) {
-          showToast('请填写有效的分享日期与时间', 'error');
+          focusFieldWithError(scheduledEl, '请填写有效的分享日期与时间');
           return;
         }
         const scheduled_at = scheduledDate.toISOString();
         const venue = dialog.querySelector('#se-venue').value.trim();
-        const paper_url = dialog.querySelector('#se-url').value.trim();
+        const urlEl = dialog.querySelector('#se-url');
+        let paper_url = urlEl.value.trim();
+        if (paper_url && !/^https?:\/\//i.test(paper_url)) {
+          paper_url = `https://${paper_url}`;
+        }
         const status = dialog.querySelector('#se-status').value;
         const min_reveal_count = Number(dialog.querySelector('#se-min-reveal').value) || 3;
         const target_count = Number(existingSession?.target_count) || Math.max(1, state.profiles.filter((p) => p.status !== 'removed').length - 1);
@@ -1216,7 +1293,7 @@ function openSessionEditorModal(existingSession = null) {
           ? (existingSession.expected_voter_ids || [])
           : [...dialog.querySelectorAll('input[name="expected_voter"]:checked')]
               .map((el) => el.value)
-              .filter((id) => id !== speaker_user_id);
+              .filter((id) => String(id) !== String(speaker_user_id));
 
         const nextWeights = {};
         for (const d of DIMENSIONS) {
@@ -1226,7 +1303,7 @@ function openSessionEditorModal(existingSession = null) {
         }
         const wCheck = validateWeights(nextWeights);
         if (!wCheck.valid) {
-          showToast(wCheck.error, 'error');
+          showToast(wCheck.error, 'error', 5000);
           return;
         }
 
@@ -1253,9 +1330,11 @@ function openSessionEditorModal(existingSession = null) {
         }
 
         const seSubmitBtn = form.querySelector('button[type="submit"]');
+        const prevBtnText = seSubmitBtn ? seSubmitBtn.textContent : '';
         if (seSubmitBtn) {
           if (seSubmitBtn.disabled) return;
           seSubmitBtn.disabled = true;
+          seSubmitBtn.textContent = isEdit ? '保存中…' : '创建中…';
         }
         try {
           let targetSessionId = isEdit ? existingSession.id : null;
@@ -1271,7 +1350,9 @@ function openSessionEditorModal(existingSession = null) {
                 created_at: new Date().toISOString()
               };
               state.sessions.unshift(created);
+              targetSessionId = created.id;
               state.activeSessionId = created.id;
+              state.homeSelectedSessionId = created.id;
             }
             persistSandboxState();
             await recordAudit(isEdit ? 'UPDATE_SESSION' : 'CREATE_SESSION', 'session', isEdit ? existingSession.id : state.activeSessionId, { title, status });
@@ -1286,6 +1367,7 @@ function openSessionEditorModal(existingSession = null) {
               });
               targetSessionId = created.id;
               state.activeSessionId = created.id;
+              state.homeSelectedSessionId = created.id;
               await recordAudit('CREATE_SESSION', 'session', created.id, { title });
             }
             if (pdfFile && targetSessionId) {
@@ -1323,9 +1405,12 @@ function openSessionEditorModal(existingSession = null) {
           render();
           showToast(isEdit ? '场次已更新' : '新场次已创建', 'success');
         } catch (err) {
-          showToast(err.message || '保存场次失败', 'error');
+          showToast(err.message || '保存场次失败', 'error', 6500);
         } finally {
-          if (seSubmitBtn) seSubmitBtn.disabled = false;
+          if (seSubmitBtn) {
+            seSubmitBtn.disabled = false;
+            seSubmitBtn.textContent = prevBtnText;
+          }
         }
       });
     }
