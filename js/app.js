@@ -31,7 +31,7 @@ import {
   renderDistributionChartSvg,
   renderStdDevBarsHtml,
   renderAttentionBarsHtml
-} from './charts.js?v=45';
+} from './charts.js?v=47';
 import { renderQrSvg } from './qr.js';
 import { buildXlsxBytes, downloadXlsxFile, sanitizeFilenamePart, formatIsoDate } from './xlsx.js?v=25';
 
@@ -52,8 +52,6 @@ const state = {
   auditLogs: [],
   papers: [],
   activeSessionId: null,
-  homeFilter: 'all',
-  homeSelectedSessionId: null,
   draft: {
     sessionId: null,
     scores: createEmptyScores(),
@@ -1514,66 +1512,6 @@ function renderHeader() {
   });
 }
 
-const AUTH_ROBOT_ASSETS = {
-  heroFront: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/658f62c6-fdb2-41b9-aa0f-10837f9e72cb.png',
-  heroBack: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260914_123603_5ac5732a-900b-4919-9d9c-3c454194b0a5.png'
-};
-
-function bindAuthRobotInteractions(container) {
-  const stack = container.querySelector('#auth-robot-stack');
-  const back = container.querySelector('#auth-robot-back');
-  if (!stack || !back) return;
-
-  // 高性能纯 CSS 径向渐变透视遮罩（静止自动休眠，零 toDataURL 性能损耗）
-  let targetX = -999;
-  let targetY = -999;
-  let curX = -999;
-  let curY = -999;
-  let active = false;
-  let rafId = 0;
-
-  const updateMask = () => {
-    if (!stack.isConnected) {
-      rafId = 0;
-      return;
-    }
-    if (!active) {
-      back.style.setProperty('--mx', '-999px');
-      back.style.setProperty('--my', '-999px');
-      back.classList.remove('scanning');
-      rafId = 0;
-      return;
-    }
-    curX += (targetX - curX) * 0.16;
-    curY += (targetY - curY) * 0.16;
-    back.style.setProperty('--mx', `${curX.toFixed(1)}px`);
-    back.style.setProperty('--my', `${curY.toFixed(1)}px`);
-    if (Math.abs(targetX - curX) > 0.35 || Math.abs(targetY - curY) > 0.35) {
-      rafId = requestAnimationFrame(updateMask);
-    } else {
-      rafId = 0;
-    }
-  };
-
-  stack.addEventListener('pointermove', (e) => {
-    const r = stack.getBoundingClientRect();
-    targetX = e.clientX - r.left;
-    targetY = e.clientY - r.top;
-    if (!active) {
-      curX = targetX;
-      curY = targetY;
-      active = true;
-      back.classList.add('scanning');
-    }
-    if (!rafId) rafId = requestAnimationFrame(updateMask);
-  });
-
-  stack.addEventListener('pointerleave', () => {
-    active = false;
-    if (!rafId) rafId = requestAnimationFrame(updateMask);
-  });
-}
-
 function renderAuthView(main) {
   const configured = isSupabaseConfigured();
   const isLoginTab = state.authTab === 'member-login' || state.authTab === 'leader-login';
@@ -1584,92 +1522,51 @@ function renderAuthView(main) {
       : '仅可对非本人主讲的场次评分与提建议，无法查看他人评分或姓名。';
 
   main.innerHTML = `
-    <section class="auth-shell auth-cyber-shell">
-      <div class="auth-cyber-top">
-        <div class="auth-cyber-headline-wrap">
-          <h1 class="auth-cyber-headline">
-            <span class="auth-headline-row">论文分享 — 匿名评议</span>
-            <span class="auth-headline-row auth-headline-row2">
-              <svg class="auth-chain-svg" viewBox="0 0 151 48" aria-hidden="true">
-                <path d="M9.97 17.35A26.19 20.63 13.08 0 1 59.2 30.27L46.52 28.84A15.96 13.18 13.08 0 0 20.2 21.31ZM50.03 39.63A26.19 20.63 13.08 0 1 0.8 26.71L13.48 28.14A15.96 13.18 13.08 0 0 39.8 35.67ZM55.47 17.35A26.19 20.63 13.08 0 1 104.7 30.27L92.02 28.84A15.96 13.18 13.08 0 0 65.7 21.31ZM95.53 39.63A26.19 20.63 13.08 0 1 46.3 26.71L58.98 28.14A15.96 13.18 13.08 0 0 85.3 35.67ZM100.97 17.35A26.19 20.63 13.08 0 1 150.2 30.27L137.52 28.84A15.96 13.18 13.08 0 0 111.2 21.31ZM141.03 39.63A26.19 20.63 13.08 0 1 91.8 26.71L104.48 28.14A15.96 13.18 13.08 0 0 130.8 35.67Z"/>
-              </svg>
-              <span>精准量化每一次学术表达</span>
-            </span>
-          </h1>
+    <div class="auth-shell">
+      <div class="card">
+        <div style="margin-bottom:14px;">
+          <h1 style="margin:0;font-size:22px;">论文分享评分系统</h1>
+          <p class="card-subtitle">邀请制加入 · 对主讲人及其他成员匿名</p>
         </div>
-        <div class="auth-cyber-features" aria-label="系统特性">
-          <div class="auth-cyber-feat"><span>匿名互评</span><em>/01</em></div>
-          <div class="auth-cyber-feat"><span>六维量化</span><em>/02</em></div>
-          <div class="auth-cyber-feat"><span>云端同步</span><em>/03</em></div>
+
+        <div class="alert alert-info" style="font-size:12.5px;">
+          ${esc(CONFIG.PRIVACY_NOTICE)}
         </div>
-      </div>
 
-      <div class="auth-unified-stage">
-        <div class="auth-ghost-word ghost-top" aria-hidden="true">PEER</div>
-        <div class="auth-ghost-word ghost-bottom" aria-hidden="true">REVIEW</div>
-
-        <div class="auth-stage-visual" aria-label="智能评审视觉形象">
-          <div class="auth-robot-hero awake" id="auth-robot-hero">
-            <div class="auth-robot-stack" id="auth-robot-stack">
-              <img class="auth-robot-front" src="${AUTH_ROBOT_ASSETS.heroFront}" alt="智能学术评审机械形象" decoding="async" />
-              <img class="auth-robot-back" id="auth-robot-back" src="${AUTH_ROBOT_ASSETS.heroBack}" alt="" aria-hidden="true" decoding="async" />
+        ${
+          !configured
+            ? `
+          <div class="alert alert-warn">
+            <strong>云端尚未配置</strong>：当前 <code>js/config.js</code> 中的 Supabase 地址与密钥为空。
+            为杜绝安全隐患，本系统<strong>不提供</strong>任何硬编码 <code>leader / 123456</code> 默认登录账号。
+            <div class="toolbar-row" style="margin-top:10px;">
+              <button type="button" class="btn btn-primary btn-sm" id="auth-sandbox-leader">体验组长视角（本地预览）</button>
+              <button type="button" class="btn btn-sm" id="auth-sandbox-member">体验成员视角（本地预览）</button>
+              <button type="button" class="btn btn-sm" id="auth-open-guide">查看部署指南</button>
             </div>
           </div>
-        </div>
-
-        <div class="auth-stage-form">
-          <div class="auth-focus-header">
-            <h2 class="auth-focus-title">${
-              state.authTab === 'signup'
-                ? '邀请码注册'
-                : state.authTab === 'recover'
-                  ? '找回登录密码'
-                  : portal === 'leader'
-                    ? '组长登录'
-                    : '组员登录'
-            }</h2>
-            <p class="auth-focus-desc">${
-              state.authTab === 'signup'
-                ? '凭组长发放的邀请码加入小组，注册后即可参与匿名评分'
-                : state.authTab === 'recover'
-                  ? '输入注册邮箱，通过一次性验证链接自助重置密码'
-                  : esc(roleSummary)
-            }</p>
+        `
+            : `
+          <div class="auth-portal-tabs" role="tablist" aria-label="登录入口">
+            <button type="button" role="tab" aria-selected="${state.authTab === 'member-login'}" class="auth-portal-tab ${state.authTab === 'member-login' ? 'active' : ''}" data-auth-tab="member-login">组员登录</button>
+            <button type="button" role="tab" aria-selected="${state.authTab === 'leader-login'}" class="auth-portal-tab ${state.authTab === 'leader-login' ? 'active' : ''}" data-auth-tab="leader-login">组长登录</button>
           </div>
-
           ${
-            !configured
-              ? `
-            <div class="alert alert-warn">
-              <strong>云端尚未配置</strong>：当前 <code>js/config.js</code> 中的 Supabase 地址与密钥为空。
-              为杜绝安全隐患，本系统<strong>不提供</strong>任何硬编码 <code>leader / 123456</code> 默认登录账号。
-              <div class="toolbar-row" style="margin-top:10px;">
-                <button type="button" class="btn btn-primary btn-sm" id="auth-sandbox-leader">体验组长视角（本地预览）</button>
-                <button type="button" class="btn btn-sm" id="auth-sandbox-member">体验成员视角（本地预览）</button>
-                <button type="button" class="btn btn-sm" id="auth-open-guide">查看部署指南</button>
-              </div>
-            </div>
-          `
-              : `
-            <div class="auth-portal-tabs" role="tablist" aria-label="登录入口">
-              <button type="button" role="tab" aria-selected="${state.authTab === 'member-login'}" class="auth-portal-tab ${state.authTab === 'member-login' ? 'active' : ''}" data-auth-tab="member-login">组员登录</button>
-              <button type="button" role="tab" aria-selected="${state.authTab === 'leader-login'}" class="auth-portal-tab ${state.authTab === 'leader-login' ? 'active' : ''}" data-auth-tab="leader-login">组长登录</button>
-            </div>
-            <div id="auth-form-mount"></div>
-            <div class="auth-secondary-links" aria-label="其他账号操作">
-              <button type="button" class="auth-text-link ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
-              <span class="auth-divider-dot" aria-hidden="true">·</span>
-              <button type="button" class="auth-text-link ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
-            </div>
-            <p class="auth-privacy-footnote">对主讲人及其他成员匿名 · 仅组长实名核对 · 邀请制加入</p>
-          `
+            isLoginTab
+              ? `<p class="auth-role-summary ${portal === 'leader' ? 'leader' : ''}">${esc(roleSummary)}</p>`
+              : ''
           }
-        </div>
+          <div id="auth-form-mount"></div>
+          <div class="auth-secondary-links" aria-label="其他账号操作">
+            <button type="button" class="auth-text-link ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
+            <span class="auth-divider-dot" aria-hidden="true">·</span>
+            <button type="button" class="auth-text-link ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
+          </div>
+        `
+        }
       </div>
-    </section>
+    </div>
   `;
-
-  bindAuthRobotInteractions(main);
 
   if (!configured) {
     attachPasswordToggles(main);
@@ -2053,321 +1950,96 @@ function openSessionsListModal() {
 
 function renderHomeView(main) {
   const leader = isLeader();
-  const allSessions = state.sessions || [];
-  const collectingCount = allSessions.filter((s) => s.status === 'collecting').length;
-  const closedCount = allSessions.length - collectingCount;
-
-  const filtered = allSessions.filter((s) => {
-    if (state.homeFilter === 'collecting') return s.status === 'collecting';
-    if (state.homeFilter === 'closed') return s.status !== 'collecting';
-    return true;
-  });
-
-  if (
-    !state.homeSelectedSessionId ||
-    !filtered.some((s) => String(s.id) === String(state.homeSelectedSessionId))
-  ) {
-    const preferred =
-      filtered.find((s) => String(s.id) === String(state.activeSessionId)) ||
-      filtered[0] ||
-      allSessions[0] ||
-      null;
-    state.homeSelectedSessionId = preferred ? preferred.id : null;
-  }
-
-  const active =
-    allSessions.find((s) => String(s.id) === String(state.homeSelectedSessionId)) ||
-    filtered[0] ||
-    null;
-
-  const getMyRating = (sid) =>
-    state.ratings.find(
-      (r) => String(r.session_id) === String(sid) && String(r.user_id) === String(state.user?.id)
-    );
-
-  const activeIndex = active
-    ? allSessions.findIndex((s) => String(s.id) === String(active.id)) + 1
-    : 0;
-  const activeCode = String(activeIndex).padStart(2, '0');
-  const activeRatings = active
-    ? state.ratings.filter((r) => String(r.session_id) === String(active.id))
-    : [];
-  const activeStats = active
-    ? computeSessionStats(active, activeRatings, {
-        profileRoleById: getProfileRoleMap(),
-        profiles: state.profiles
-      })
-    : null;
-  const activeMyRating = active ? getMyRating(active.id) : null;
-  const activeWeights = active?.weights || getDefaultWeights();
-  const activeMyScore = activeMyRating
-    ? computeWeightedScore(activeMyRating.scores, activeWeights)
-    : null;
-  const activeSpeaker = active ? isSessionSpeaker(active) : false;
-  const activeClosed = active ? active.status !== 'collecting' : false;
-  const activeLocked = active ? Boolean(active.weights_locked || activeRatings.length > 0) : false;
-  const activePapers = active ? getPapersForSession(active.id) : [];
-
-  const progressPct =
-    activeStats && activeStats.expectedCount > 0
-      ? Math.min(100, Math.round((activeStats.n / activeStats.expectedCount) * 100))
-      : 0;
-
-  const mySubmittedTotal = allSessions.filter((s) => Boolean(getMyRating(s.id))).length;
-  const myPendingCount = allSessions.filter(
-    (s) => s.status === 'collecting' && !isSessionSpeaker(s) && !getMyRating(s.id)
-  ).length;
-
-  const dimGridHtml = active
-    ? DIMENSIONS.map((d) => {
-        const w = activeWeights[d.key] ?? d.defaultWeight;
-        if (leader && activeStats) {
-          const ds = activeStats.dimensionStats.find((x) => x.key === d.key);
-          const avg = ds?.avg ?? null;
-          const pct = avg !== null ? Math.min(100, Math.round(avg * 10)) : 0;
-          return `
-            <div class="rime-dim-card">
-              <div class="rime-dim-top">
-                <span>${esc(d.shortLabel)}</span>
-                <span class="rime-mono">${esc(w)}%</span>
-              </div>
-              <div class="rime-dim-val">${avg !== null ? avg.toFixed(1) : '—'}</div>
-              <div class="rime-bar-track"><div class="rime-bar-fill" style="width:${pct}%"></div></div>
-            </div>
-          `;
-        }
-        const myVal = activeMyRating?.scores?.[d.key];
-        const hasVal = Number.isFinite(Number(myVal));
-        const pct = hasVal ? Math.min(100, Math.round(Number(myVal) * 10)) : 0;
-        return `
-          <div class="rime-dim-card">
-            <div class="rime-dim-top">
-              <span>${esc(d.shortLabel)}</span>
-              <span class="rime-mono">${esc(w)}%</span>
-            </div>
-            <div class="rime-dim-val">${hasVal ? Number(myVal).toFixed(0) + ' 分' : '待评'}</div>
-            <div class="rime-bar-track"><div class="rime-bar-fill" style="width:${pct}%"></div></div>
-          </div>
-        `;
-      }).join('')
-    : '';
-
-  const queueHtml = filtered
+  const cards = state.sessions
     .map((s) => {
-      const idx = allSessions.findIndex((x) => String(x.id) === String(s.id)) + 1;
-      const code = String(idx).padStart(2, '0');
-      const isSelected = active && String(s.id) === String(active.id);
-      const closed = s.status !== 'collecting';
+      const submitted = state.ratings.some(
+        (r) => String(r.session_id) === String(s.id) && String(r.user_id) === String(state.user?.id)
+      );
+      const count = state.ratings.filter((r) => String(r.session_id) === String(s.id)).length;
+      const locked = Boolean(s.weights_locked || count > 0);
       const speaker = isSessionSpeaker(s);
-      const myR = getMyRating(s.id);
-      const sRatings = state.ratings.filter((r) => String(r.session_id) === String(s.id));
-      const sStats = leader
-        ? computeSessionStats(s, sRatings, {
-            profileRoleById: getProfileRoleMap(),
-            profiles: state.profiles
-          })
-        : null;
-      const statusText = speaker
-        ? '本人主讲'
-        : closed
-          ? '已截止'
-          : myR
-            ? '收分中 · 已交'
-            : '收分中';
-      const rightMeta = leader && sStats
-        ? `均分 ${sStats.formattedAvg} · ${sStats.n}/${sStats.expectedCount}`
-        : myR
-          ? `我的评分 ${computeWeightedScore(myR.scores, s.weights || getDefaultWeights()).toFixed(2)}`
-          : speaker
-            ? '主讲免评'
+      const closed = s.status !== 'collecting';
+      const statusBadge = speaker
+        ? '<span class="badge badge-info">本人主讲</span>'
+        : leader
+          ? `<span class="badge ${closed ? 'badge-closed' : 'badge-collecting'}">${closed ? '已截止' : '收分中'}</span>`
+          : submitted
+            ? '<span class="badge badge-collecting">已提交</span>'
             : closed
-              ? '未提交'
-              : '待评分';
+              ? '<span class="badge badge-closed">已截止</span>'
+              : '<span class="badge badge-warn">待评分</span>';
+      const submittedBadge =
+        leader && !speaker && submitted
+          ? '<span class="badge badge-collecting">已提交</span>'
+          : '';
+      const btnLabel = submitted ? '查看 / 修改评价' : closed || speaker ? '查看场次' : '进入评分';
+      const btnClass = !submitted && !closed && !speaker ? 'btn-primary' : '';
+      const linkedCount = getPapersForSession(s.id).length;
 
+      const cardStatusClass = speaker ? 'status-speaker' : closed ? 'status-closed' : 'status-collecting';
       return `
-        <button type="button" class="rime-queue-item ${isSelected ? 'active' : ''}" data-rime-select="${esc(s.id)}">
-          <div class="rime-queue-top">
-            <span class="rime-mono rime-queue-code">#${code} · ${esc(formatShortMonthDay(s.scheduled_at))}</span>
-            <span class="rime-queue-pill ${!closed ? 'live' : ''}">${esc(statusText)}</span>
+        <article class="paper-card ${cardStatusClass}">
+          <div class="paper-card-main">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <h3 class="paper-card-title" style="margin:0;">${esc(s.title)}</h3>
+              ${statusBadge}
+              ${submittedBadge}
+              ${leader && locked ? '<span class="badge badge-warn">权重锁定</span>' : ''}
+            </div>
+            <div class="paper-card-meta">
+              <span>主讲人：<strong>${esc(s.speaker_name)}</strong></span>
+              <span>时间：${esc(formatDateTime(s.scheduled_at))}</span>
+              ${s.venue ? `<span>地点：${esc(s.venue)}</span>` : ''}
+              ${leader ? `<span>已收评分：<strong>${count} 份</strong></span>` : ''}
+              ${
+                linkedCount > 0
+                  ? leader
+                    ? `<button type="button" class="auth-text-link" style="font-size:12px;padding:0;" data-home-open-pdf="${esc(s.id)}">查看本场论文 PDF（${linkedCount}）</button>`
+                    : `<span class="badge badge-info">含论文 PDF（${linkedCount}）</span>`
+                  : ''
+              }
+            </div>
           </div>
-          <div class="rime-queue-title">${esc(s.title)}</div>
-          <div class="rime-queue-foot">
-            <span>主讲：${esc(s.speaker_name)}</span>
-            <span class="rime-mono">${esc(rightMeta)}</span>
+          <div class="paper-card-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm ${btnClass}" data-home-open-session="${esc(s.id)}">${btnLabel}</button>
+            ${
+              leader
+                ? `
+                  <button type="button" class="btn btn-sm" data-edit-session="${esc(s.id)}">编辑</button>
+                  <button type="button" class="btn btn-sm" data-toggle-status="${esc(s.id)}">${closed ? '重新开放收分' : '截止收分'}</button>
+                  <button type="button" class="btn btn-sm btn-ghost" style="color:var(--danger);" data-del-session="${esc(s.id)}" ${state.sessions.length <= 1 ? 'disabled title="至少保留一场分享"' : ''}>删除</button>
+                `
+                : ''
+            }
           </div>
-        </button>
+        </article>
       `;
     })
     .join('');
 
-  const primaryBtnLabel = activeMyRating
-    ? '查看 / 修改我的评分'
-    : activeClosed || activeSpeaker
-      ? '查看本场详情'
-      : '立即进入评分';
-
+  const collectingCount = state.sessions.filter((s) => s.status === 'collecting').length;
   main.innerHTML = `
-    <div class="rime-home">
-      <div class="rime-topbar">
+    <div class="card">
+      <div class="home-hero">
         <div>
-          <h2 class="rime-page-title">论文分享工作台</h2>
-          <p class="rime-page-sub">${
+          <div class="home-hero-pills">
+            <span class="badge badge-info">共 ${state.sessions.length} 场</span>
+            <span class="badge badge-collecting">收分中 ${collectingCount} 场</span>
+          </div>
+          <h2 class="card-title">论文分享主页</h2>
+          <p class="card-subtitle">${
             leader
-              ? '选择右侧任意场次查看六维实时概况，可快捷新建、扫码投屏或管理收分状态'
-              : '选择任意场次查看论文信息与维度权重，进入匿名评分或修改已提交评价'
+              ? `点击任意场次即可评分或查看详情；可在此直接新建、编辑、截止或删除场次，已有评分自动锁定权重`
+              : `点击任意场次即可进入评分、修改已提交评价或查看对应论文 PDF`
           }</p>
         </div>
-
-        <div class="rime-topbar-right">
-          <div class="rime-filter-bar" role="tablist" aria-label="场次状态筛选">
-            <button type="button" class="rime-filter-btn ${state.homeFilter === 'all' ? 'active' : ''}" data-rime-filter="all">全部场次 (${allSessions.length})</button>
-            <button type="button" class="rime-filter-btn ${state.homeFilter === 'collecting' ? 'active' : ''}" data-rime-filter="collecting">收分中 (${collectingCount})</button>
-            <button type="button" class="rime-filter-btn ${state.homeFilter === 'closed' ? 'active' : ''}" data-rime-filter="closed">已截止 (${closedCount})</button>
-          </div>
-          ${leader ? '<button type="button" class="btn btn-primary btn-sm rime-new-btn" id="btn-new-session">+ 新建场次</button>' : ''}
-        </div>
+        ${leader ? '<button type="button" class="btn btn-primary btn-sm" id="btn-new-session">+ 新建场次</button>' : ''}
       </div>
-
-      <div class="rime-kpi-grid">
-        <div class="rime-kpi-card">
-          <div class="rime-kpi-head"><span>场次总览</span><span class="rime-mono">/01</span></div>
-          <div class="rime-kpi-val">${allSessions.length} <small>场</small></div>
-          <div class="rime-kpi-note live-text">● ${collectingCount} 场收分进行中</div>
-        </div>
-        ${
-          leader
-            ? `
-          <div class="rime-kpi-card">
-            <div class="rime-kpi-head"><span>当前场次加权均分</span><span class="rime-mono">/02</span></div>
-            <div class="rime-kpi-val">${activeStats ? activeStats.formattedAvg : '—'}</div>
-            <div class="rime-kpi-note">${activeStats ? `标准差 σ = ${activeStats.formattedStd} · n = ${activeStats.n}` : '暂无场次'}</div>
-          </div>
-          <div class="rime-kpi-card">
-            <div class="rime-kpi-head"><span>本场提交进度</span><span class="rime-mono">/03</span></div>
-            <div class="rime-kpi-val">${activeStats ? `${activeStats.n} / ${activeStats.expectedCount}` : '—'}</div>
-            <div class="rime-bar-track" style="margin-top:8px;"><div class="rime-bar-fill" style="width:${progressPct}%"></div></div>
-          </div>
-        `
-            : `
-          <div class="rime-kpi-card">
-            <div class="rime-kpi-head"><span>我已完成评分</span><span class="rime-mono">/02</span></div>
-            <div class="rime-kpi-val">${mySubmittedTotal} <small>场</small></div>
-            <div class="rime-kpi-note">对主讲人及其他成员严格匿名</div>
-          </div>
-          <div class="rime-kpi-card">
-            <div class="rime-kpi-head"><span>待我评分场次</span><span class="rime-mono">/03</span></div>
-            <div class="rime-kpi-val">${myPendingCount} <small>场</small></div>
-            <div class="rime-kpi-note">${myPendingCount > 0 ? '点击下方场次即可快速打分' : '当前收分场次已全部完成'}</div>
-          </div>
-        `
-        }
-        <div class="rime-kpi-card">
-          <div class="rime-kpi-head"><span>本场我的状态</span><span class="rime-mono">/04</span></div>
-          <div class="rime-kpi-val sm">${
-            !active
-              ? '—'
-              : activeSpeaker
-                ? '本人主讲'
-                : activeMyScore !== null
-                  ? `已交 · ${activeMyScore.toFixed(2)}`
-                  : activeClosed
-                    ? '已截止'
-                    : '待我评分'
-          }</div>
-          <div class="rime-kpi-note accent-text">${active ? `主讲人：${esc(active.speaker_name)}` : '请选择场次'}</div>
-        </div>
+      <div class="paper-list">
+        ${cards || '<p class="empty-state">当前还没有任何论文分享场次。</p>'}
       </div>
-
-      ${
-        !active
-          ? `<div class="card"><p class="empty-state">${allSessions.length === 0 ? '当前还没有任何论文分享场次。' : '当前筛选条件下暂无场次。'}</p></div>`
-          : `
-        <div class="rime-bento-grid">
-          <section class="rime-detail-card">
-            <div>
-              <div class="rime-detail-top">
-                <div class="rime-detail-badges">
-                  <span class="rime-code-pill">场次 #${activeCode}</span>
-                  <span class="badge ${activeSpeaker ? 'badge-info' : activeClosed ? 'badge-closed' : 'badge-collecting'}">
-                    ${activeSpeaker ? '本人主讲' : activeClosed ? '已截止收分' : '收集评分中'}
-                  </span>
-                  ${leader && activeLocked ? '<span class="badge badge-warn">权重锁定</span>' : ''}
-                </div>
-                <span class="rime-mono rime-detail-meta">主讲：${esc(active.speaker_name)} · ${esc(formatDateTime(active.scheduled_at))}${active.venue ? ` · ${esc(active.venue)}` : ''}</span>
-              </div>
-
-              <h3 class="rime-detail-title">${esc(active.title)}</h3>
-              <p class="rime-detail-hint">${
-                leader
-                  ? '六维度实时均分与权重分布（选中右侧不同场次可即时联动切换）'
-                  : activeMyRating
-                    ? '以下为你本场已提交的六维打分（截止前随时可修改覆盖）'
-                    : '以下为本场六维度评分权重预览，点击下方按钮进入匿名打分'
-              }</p>
-
-              <div class="rime-dim-grid">${dimGridHtml}</div>
-            </div>
-
-            <div class="rime-detail-actions">
-              <div class="toolbar-row">
-                <button type="button" class="btn btn-primary" data-home-open-session="${esc(active.id)}">${primaryBtnLabel}</button>
-                ${
-                  activePapers.length > 0
-                    ? `<button type="button" class="btn btn-secondary btn-sm" data-home-open-pdf="${esc(active.id)}">查看论文 PDF（${activePapers.length}）</button>`
-                    : ''
-                }
-                ${
-                  leader
-                    ? `
-                      <button type="button" class="btn btn-secondary btn-sm" data-home-qr="${esc(active.id)}">扫码投屏</button>
-                      <button type="button" class="btn btn-secondary btn-sm" data-home-blind="${esc(active.id)}">匿名反馈单</button>
-                    `
-                    : ''
-                }
-              </div>
-              ${
-                leader
-                  ? `
-                <div class="toolbar-row">
-                  <button type="button" class="btn btn-sm" data-edit-session="${esc(active.id)}">编辑场次</button>
-                  <button type="button" class="btn btn-sm" data-toggle-status="${esc(active.id)}">${activeClosed ? '重新开放收分' : '截止收分'}</button>
-                  <button type="button" class="btn btn-sm btn-ghost" style="color:var(--danger);" data-del-session="${esc(active.id)}" ${allSessions.length <= 1 ? 'disabled title="至少保留一场分享"' : ''}>删除</button>
-                </div>
-              `
-                  : ''
-              }
-            </div>
-          </section>
-
-          <aside class="rime-queue-col" aria-label="分享场次队列">
-            <div class="rime-queue-head">
-              <span>分享场次队列（点击切换）</span>
-              <span class="rime-mono">${filtered.length} ITEMS</span>
-            </div>
-            <div class="rime-queue-list">
-              ${queueHtml || '<p class="empty-state">该状态下暂无场次</p>'}
-            </div>
-          </aside>
-        </div>
-      `
-      }
     </div>
   `;
-
-  main.querySelectorAll('[data-rime-filter]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.homeFilter = btn.dataset.rimeFilter;
-      renderHomeView(main);
-    });
-  });
-
-  main.querySelectorAll('[data-rime-select]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.homeSelectedSessionId = btn.dataset.rimeSelect;
-      state.activeSessionId = btn.dataset.rimeSelect;
-      renderHomeView(main);
-    });
-  });
 
   main.querySelectorAll('[data-home-open-session]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2381,34 +2053,20 @@ function renderHomeView(main) {
     });
   });
 
-  main.querySelectorAll('[data-home-open-pdf]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const linked = getPapersForSession(btn.dataset.homeOpenPdf);
-      if (linked.length === 1) {
-        openPaperPdf(linked[0]);
-      } else {
-        state.view = 'papers';
-        render();
-      }
-    });
-  });
-
   if (leader) {
+    main.querySelectorAll('[data-home-open-pdf]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const linked = getPapersForSession(btn.dataset.homeOpenPdf);
+        if (linked.length === 1) {
+          openPaperPdf(linked[0]);
+        } else {
+          state.view = 'papers';
+          render();
+        }
+      });
+    });
+
     main.querySelector('#btn-new-session')?.addEventListener('click', () => openSessionEditorModal(null));
-
-    main.querySelectorAll('[data-home-qr]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const s = state.sessions.find((x) => String(x.id) === btn.dataset.homeQr);
-        if (s) openQrModal(s);
-      });
-    });
-
-    main.querySelectorAll('[data-home-blind]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const s = state.sessions.find((x) => String(x.id) === btn.dataset.homeBlind);
-        if (s) openBlindedFeedbackModal(s);
-      });
-    });
 
     main.querySelectorAll('[data-edit-session]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2454,12 +2112,10 @@ function renderHomeView(main) {
             state.sessions = state.sessions.filter((x) => String(x.id) !== String(s.id));
             state.ratings = state.ratings.filter((r) => String(r.session_id) !== String(s.id));
             state.activeSessionId = state.sessions[0]?.id || null;
-            state.homeSelectedSessionId = state.activeSessionId;
             persistSandboxState();
           } else {
             await db.deleteSession(s.id);
             await refreshSupabaseData();
-            state.homeSelectedSessionId = state.activeSessionId;
           }
           await recordAudit('DELETE_SESSION', 'session', s.id, { title: s.title });
           render();
@@ -3981,8 +3637,6 @@ function renderPapersView(main) {
 }
 
 function render() {
-  document.body.classList.remove('rb-aurora-mode');
-
   renderSetupBanner();
   renderHeader();
 
