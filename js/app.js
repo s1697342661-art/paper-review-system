@@ -1608,16 +1608,6 @@ function renderAuthView(main) {
         <div class="auth-ghost-word ghost-bottom" aria-hidden="true">REVIEW</div>
 
         <div class="auth-stage-visual" aria-label="智能评审视觉形象">
-          <div class="auth-robot-badge">
-            <span class="auth-verified-dot" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M2.2 6.2 4.7 8.5 9.8 3"/></svg>
-            </span>
-            <div class="auth-robot-badge-text">
-              <strong>Lab Peer Review</strong>
-              <span>移动鼠标可透视扫描</span>
-            </div>
-          </div>
-
           <div class="auth-robot-hero awake" id="auth-robot-hero">
             <div class="auth-robot-stack" id="auth-robot-stack">
               <img class="auth-robot-front" src="${AUTH_ROBOT_ASSETS.heroFront}" alt="智能学术评审机械形象" decoding="async" />
