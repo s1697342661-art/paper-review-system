@@ -808,6 +808,7 @@ function openModal({ title, bodyHtml, wide = false, onMount = null }) {
   `;
 
   const dialog = root.querySelector('.modal-dialog');
+  const closeBtn = root.querySelector('[data-modal-close]');
   root.querySelectorAll('[data-modal-close]').forEach((btn) => {
     btn.addEventListener('click', closeModal);
   });
@@ -843,7 +844,7 @@ function openModal({ title, bodyHtml, wide = false, onMount = null }) {
   };
   document.addEventListener('keydown', activeKeydownHandler);
 
-  closeBtn.focus();
+  closeBtn?.focus();
   if (typeof onMount === 'function') onMount(dialog);
 }
 
@@ -1115,12 +1116,12 @@ function openSessionEditorModal(existingSession = null) {
             <input id="se-scheduled-at" class="input" type="datetime-local" required value="${esc(toLocalDateTimeInput(existingSession?.scheduled_at))}" />
           </div>
           <div class="field">
-            <label for="se-venue">地点 / 会议链接</label>
+            <label for="se-venue">地点 / 会议链接（选填）</label>
             <input id="se-venue" class="input" value="${esc(existingSession?.venue || '')}" placeholder="例如：理科楼 B402 / 腾讯会议" />
           </div>
           <div class="field">
-            <label for="se-url">论文链接</label>
-            <input id="se-url" class="input" type="url" value="${esc(existingSession?.paper_url || '')}" placeholder="https://arxiv.org/abs/..." />
+            <label for="se-url">论文链接（选填）</label>
+            <input id="se-url" class="input" type="text" inputmode="url" value="${esc(existingSession?.paper_url || '')}" placeholder="https://arxiv.org/abs/..." />
           </div>
         </div>
         <div class="field">
@@ -1137,13 +1138,13 @@ function openSessionEditorModal(existingSession = null) {
           </div>
           <div class="field">
             <label for="se-min-reveal">匿名公开最少份数</label>
-            <input id="se-min-reveal" class="input" type="number" min="1" max="200" value="${esc(existingSession?.min_reveal_count ?? 3)}" />
-            <p class="muted" style="font-size:12px;margin:4px 0 0;">凑够这么多份才给主讲人看匿名反馈单，防止人太少被猜出是谁</p>
+            <input id="se-min-reveal" class="input" type="number" min="1" max="200" value="${esc(existingSession?.min_reveal_count ?? 3)}" placeholder="留空默认 3" />
+            <p class="muted" style="font-size:12px;margin:4px 0 0;">凑够这么多份才给主讲人看匿名反馈单，防止人太少被猜出是谁（留空默认 3 份）</p>
           </div>
         </div>
 
         <div class="field">
-          <label>应评名单（已自动排除主讲人；全都不勾 = 默认所有在组非主讲成员均可评分，产生首份评分后自动锁定）</label>
+          <label>应评名单（选填，已自动排除主讲人；全都不勾 = 默认所有在组非主讲成员均可评分，产生首份评分后自动锁定）</label>
           <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;">
             ${voterChecks || '<span class="muted">暂无成员列表</span>'}
           </div>
@@ -1156,6 +1157,8 @@ function openSessionEditorModal(existingSession = null) {
           ${locked ? '<span class="badge badge-warn">已有评分 · 权重已锁定</span>' : '<span class="badge badge-info">可调整</span>'}
         </div>
         <div class="form-row cols-3">${weightInputs}</div>
+
+        <div id="se-inline-msg" class="alert alert-danger hidden" role="alert" style="margin-top:12px;margin-bottom:0;font-size:13px;line-height:1.5;"></div>
 
         <div class="modal-footer">
           <button type="button" class="btn" data-modal-close>取消</button>
@@ -1230,8 +1233,24 @@ function openSessionEditorModal(existingSession = null) {
 
       syncSpeakerVoterExclusion();
 
+      const inlineMsgEl = dialog.querySelector('#se-inline-msg');
+      const clearInlineError = () => {
+        if (!inlineMsgEl) return;
+        inlineMsgEl.classList.add('hidden');
+        inlineMsgEl.textContent = '';
+      };
+      const showInlineError = (msg, scrollToBanner = false) => {
+        if (!inlineMsgEl) return;
+        inlineMsgEl.textContent = `${isEdit ? '保存场次失败' : '新建场次失败'}：${msg}`;
+        inlineMsgEl.classList.remove('hidden');
+        if (scrollToBanner) {
+          inlineMsgEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      };
+
       const focusFieldWithError = (el, msg) => {
-        showToast(msg, 'error', 5000);
+        showInlineError(msg, !el);
+        showToast(`${isEdit ? '保存失败' : '新建场次失败'}：${msg}`, 'error', 6500);
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
           setTimeout(() => el.focus?.(), 120);
@@ -1240,13 +1259,25 @@ function openSessionEditorModal(existingSession = null) {
 
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        clearInlineError();
         const titleEl = dialog.querySelector('#se-title');
         const title = titleEl.value.trim();
         if (!title) {
           focusFieldWithError(titleEl, '请填写论文标题');
           return;
         }
-        const speaker_name = speakerNameInput.value.trim();
+        if (title.length < 2) {
+          focusFieldWithError(titleEl, '论文标题至少需要 2 个字符');
+          return;
+        }
+        let speaker_name = speakerNameInput.value.trim();
+        if (!speaker_name && speakerSelect?.value) {
+          const picked = state.profiles.find((p) => String(p.id) === String(speakerSelect.value));
+          if (picked?.full_name) {
+            speaker_name = picked.full_name;
+            speakerNameInput.value = speaker_name;
+          }
+        }
         if (!speaker_name) {
           focusFieldWithError(speakerNameInput, '请填写主讲人姓名');
           return;
@@ -1287,7 +1318,17 @@ function openSessionEditorModal(existingSession = null) {
           paper_url = `https://${paper_url}`;
         }
         const status = dialog.querySelector('#se-status').value;
-        const min_reveal_count = Number(dialog.querySelector('#se-min-reveal').value) || 3;
+        const minRevealEl = dialog.querySelector('#se-min-reveal');
+        const rawMinReveal = minRevealEl ? minRevealEl.value.trim() : '';
+        let min_reveal_count = 3;
+        if (rawMinReveal !== '') {
+          const parsedMinReveal = Number(rawMinReveal);
+          if (!Number.isInteger(parsedMinReveal) || parsedMinReveal < 1 || parsedMinReveal > 200) {
+            focusFieldWithError(minRevealEl, '匿名公开最少份数需为 1–200 的整数（留空则默认 3 份）');
+            return;
+          }
+          min_reveal_count = parsedMinReveal;
+        }
         const target_count = Number(existingSession?.target_count) || Math.max(1, state.profiles.filter((p) => p.status !== 'removed').length - 1);
         const expected_voter_ids = locked
           ? (existingSession.expected_voter_ids || [])
@@ -1303,7 +1344,8 @@ function openSessionEditorModal(existingSession = null) {
         }
         const wCheck = validateWeights(nextWeights);
         if (!wCheck.valid) {
-          showToast(wCheck.error, 'error', 5000);
+          showInlineError(wCheck.error, true);
+          showToast(`${isEdit ? '保存失败' : '新建场次失败'}：${wCheck.error}`, 'error', 6500);
           return;
         }
 
@@ -1324,7 +1366,8 @@ function openSessionEditorModal(existingSession = null) {
           try {
             validatePaperFile(pdfFile);
           } catch (err) {
-            showToast(err.message, 'error', 6000);
+            showInlineError(err.message, true);
+            showToast(`${isEdit ? '保存失败' : '新建场次失败'}：${err.message}`, 'error', 6500);
             return;
           }
         }
@@ -1365,6 +1408,9 @@ function openSessionEditorModal(existingSession = null) {
                 ...payload,
                 weights: nextWeights
               });
+              if (!created || !created.id) {
+                throw new Error('云端未返回新建场次数据，请检查当前账号权限或网络连接');
+              }
               targetSessionId = created.id;
               state.activeSessionId = created.id;
               state.homeSelectedSessionId = created.id;
@@ -1403,9 +1449,41 @@ function openSessionEditorModal(existingSession = null) {
           }
           closeModal();
           render();
-          showToast(isEdit ? '场次已更新' : '新场次已创建', 'success');
+          const savedSession = state.sessions.find((x) => String(x.id) === String(targetSessionId)) || null;
+          showToast(isEdit ? `场次「${title}」已保存更新` : `新场次「${title}」创建成功`, 'success', 5000);
+          if (!isEdit) {
+            openModal({
+              title: '新场次创建成功',
+              bodyHtml: `
+                <div style="text-align:center;padding:8px 4px 4px;">
+                  <div class="success-icon-circle" style="width:54px;height:54px;margin-bottom:12px;" aria-hidden="true">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                  </div>
+                  <h3 style="margin:0 0 6px;font-size:18px;">${esc(title)}</h3>
+                  <p class="muted" style="margin:0 0 14px;font-size:13px;">主讲人：${esc(speaker_name)} · ${esc(formatDateTime(scheduled_at))}</p>
+                  <div class="alert alert-success" style="text-align:left;font-size:13px;">
+                    场次已同步至云端并置顶显示在工作台，可立即生成二维码供组员扫码打分。
+                  </div>
+                </div>
+                <div class="modal-footer">
+                  <button type="button" class="btn" data-modal-close>知道了</button>
+                  ${savedSession ? '<button type="button" class="btn btn-primary" id="btn-created-open-qr">打开扫码投屏</button>' : ''}
+                </div>
+              `,
+              onMount(okDialog) {
+                okDialog.querySelector('#btn-created-open-qr')?.addEventListener('click', () => {
+                  closeModal();
+                  if (savedSession) openQrModal(savedSession);
+                });
+              }
+            });
+          }
         } catch (err) {
-          showToast(err.message || '保存场次失败', 'error', 6500);
+          const reason = err?.message || '请检查网络连接或账号权限后重试';
+          showInlineError(reason, true);
+          showToast(`${isEdit ? '保存场次失败' : '新建场次失败'}：${reason}`, 'error', 0);
         } finally {
           if (seSubmitBtn) {
             seSubmitBtn.disabled = false;
