@@ -1513,6 +1513,96 @@ function renderHeader() {
   });
 }
 
+const AUTH_ROBOT_ASSETS = {
+  heroFront: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/658f62c6-fdb2-41b9-aa0f-10837f9e72cb.png',
+  heroBack: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260914_123603_5ac5732a-900b-4919-9d9c-3c454194b0a5.png',
+  avatars: [
+    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/caf08036-c63c-4d0c-9b81-43c5a7a49343.png', hue: '2', sat: '1.2', bg: '#1e3048' },
+    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/599a5a28-c9f1-44f9-b01b-adb8b22e8c12.png', hue: '0', sat: '.48', bg: '' },
+    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/fc804805-b23c-40ba-97b0-9ab2ba3efb5d.png', hue: '6', sat: '1.3', bg: '' },
+    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/0cb0c1f0-f84a-47bb-bfa1-43b6c7f1575d.png', hue: '0', sat: '.25', bg: '' },
+    { url: 'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/64e651b1-a8ba-44e8-8fbe-e85fcd6e5cf0.png', hue: '0', sat: '.72', bg: '' }
+  ]
+};
+
+function bindAuthRobotInteractions(container) {
+  const hero = container.querySelector('#auth-robot-hero');
+  const stack = container.querySelector('#auth-robot-stack');
+  const back = container.querySelector('#auth-robot-back');
+  const avatarBtns = [...container.querySelectorAll('.auth-avatar-btn')];
+  const breatheBtn = container.querySelector('#auth-robot-breathe');
+  if (!hero || !stack || !back) return;
+
+  // 高性能纯 CSS 径向渐变透视遮罩（静止自动休眠，零 toDataURL 性能损耗）
+  let targetX = -999;
+  let targetY = -999;
+  let curX = -999;
+  let curY = -999;
+  let active = false;
+  let rafId = 0;
+
+  const updateMask = () => {
+    if (!stack.isConnected) {
+      rafId = 0;
+      return;
+    }
+    if (!active) {
+      back.style.setProperty('--mx', '-999px');
+      back.style.setProperty('--my', '-999px');
+      back.classList.remove('scanning');
+      rafId = 0;
+      return;
+    }
+    curX += (targetX - curX) * 0.16;
+    curY += (targetY - curY) * 0.16;
+    back.style.setProperty('--mx', `${curX.toFixed(1)}px`);
+    back.style.setProperty('--my', `${curY.toFixed(1)}px`);
+    if (Math.abs(targetX - curX) > 0.35 || Math.abs(targetY - curY) > 0.35) {
+      rafId = requestAnimationFrame(updateMask);
+    } else {
+      rafId = 0;
+    }
+  };
+
+  stack.addEventListener('pointermove', (e) => {
+    const r = stack.getBoundingClientRect();
+    targetX = e.clientX - r.left;
+    targetY = e.clientY - r.top;
+    if (!active) {
+      curX = targetX;
+      curY = targetY;
+      active = true;
+      back.classList.add('scanning');
+    }
+    if (!rafId) rafId = requestAnimationFrame(updateMask);
+  });
+
+  stack.addEventListener('pointerleave', () => {
+    active = false;
+    if (!rafId) rafId = requestAnimationFrame(updateMask);
+  });
+
+  // 5 组预设风格头像切换
+  let idx = 0;
+  const applyAvatar = (i) => {
+    idx = (i + avatarBtns.length) % avatarBtns.length;
+    avatarBtns.forEach((btn, n) => btn.classList.toggle('active', n === idx));
+    const btn = avatarBtns[idx];
+    if (btn) {
+      hero.style.setProperty('--hero-hue', `${btn.dataset.hue || 0}deg`);
+      hero.style.setProperty('--hero-sat', btn.dataset.sat || '1');
+    }
+  };
+  avatarBtns.forEach((btn, i) => btn.addEventListener('click', () => applyAvatar(i)));
+
+  // 呼吸浮停切换
+  breatheBtn?.addEventListener('click', () => {
+    const on = hero.classList.toggle('awake');
+    breatheBtn.classList.toggle('active', on);
+    breatheBtn.setAttribute('aria-pressed', String(on));
+  });
+}
+
 function renderAuthView(main) {
   const configured = isSupabaseConfigured();
   const isLoginTab = state.authTab === 'member-login' || state.authTab === 'leader-login';
@@ -1522,52 +1612,119 @@ function renderAuthView(main) {
       ? '可建场次、查看实名统计与提交进度、导出匿名反馈单、管理邀请码与成员角色。'
       : '仅可对非本人主讲的场次评分与提建议，无法查看他人评分或姓名。';
 
+  const avatarButtonsHtml = AUTH_ROBOT_ASSETS.avatars
+    .map(
+      (av, i) => `
+        <button type="button" class="auth-avatar-btn ${i === 0 ? 'active' : ''}" data-hue="${av.hue}" data-sat="${av.sat}" ${av.bg ? `style="background:${av.bg}"` : ''} aria-label="切换视觉风格 ${i + 1}">
+          <img src="${av.url}" alt="" decoding="async" />
+        </button>`
+    )
+    .join('');
+
   main.innerHTML = `
-    <div class="auth-shell">
-      <div class="card">
-        <div style="margin-bottom:14px;">
-          <h1 style="margin:0;font-size:22px;">论文分享评分系统</h1>
-          <p class="card-subtitle">邀请制加入 · 对主讲人及其他成员匿名</p>
+    <section class="auth-shell auth-cyber-shell">
+      <div class="auth-cyber-top">
+        <div class="auth-cyber-headline-wrap">
+          <h1 class="auth-cyber-headline">
+            <span class="auth-headline-row">论文分享 — 匿名评议</span>
+            <span class="auth-headline-row auth-headline-row2">
+              <svg class="auth-chain-svg" viewBox="0 0 151 48" aria-hidden="true">
+                <path d="M9.97 17.35A26.19 20.63 13.08 0 1 59.2 30.27L46.52 28.84A15.96 13.18 13.08 0 0 20.2 21.31ZM50.03 39.63A26.19 20.63 13.08 0 1 0.8 26.71L13.48 28.14A15.96 13.18 13.08 0 0 39.8 35.67ZM55.47 17.35A26.19 20.63 13.08 0 1 104.7 30.27L92.02 28.84A15.96 13.18 13.08 0 0 65.7 21.31ZM95.53 39.63A26.19 20.63 13.08 0 1 46.3 26.71L58.98 28.14A15.96 13.18 13.08 0 0 85.3 35.67ZM100.97 17.35A26.19 20.63 13.08 0 1 150.2 30.27L137.52 28.84A15.96 13.18 13.08 0 0 111.2 21.31ZM141.03 39.63A26.19 20.63 13.08 0 1 91.8 26.71L104.48 28.14A15.96 13.18 13.08 0 0 130.8 35.67Z"/>
+              </svg>
+              <span>精准量化每一次学术表达</span>
+            </span>
+          </h1>
         </div>
-
-        <div class="alert alert-info" style="font-size:12.5px;">
-          ${esc(CONFIG.PRIVACY_NOTICE)}
+        <div class="auth-cyber-features" aria-label="系统特性">
+          <div class="auth-cyber-feat"><span>匿名互评</span><em>/01</em></div>
+          <div class="auth-cyber-feat"><span>六维量化</span><em>/02</em></div>
+          <div class="auth-cyber-feat"><span>云端同步</span><em>/03</em></div>
         </div>
+      </div>
 
-        ${
-          !configured
-            ? `
-          <div class="alert alert-warn">
-            <strong>云端尚未配置</strong>：当前 <code>js/config.js</code> 中的 Supabase 地址与密钥为空。
-            为杜绝安全隐患，本系统<strong>不提供</strong>任何硬编码 <code>leader / 123456</code> 默认登录账号。
-            <div class="toolbar-row" style="margin-top:10px;">
-              <button type="button" class="btn btn-primary btn-sm" id="auth-sandbox-leader">体验组长视角（本地预览）</button>
-              <button type="button" class="btn btn-sm" id="auth-sandbox-member">体验成员视角（本地预览）</button>
-              <button type="button" class="btn btn-sm" id="auth-open-guide">查看部署指南</button>
+      <div class="auth-cyber-grid">
+        <div class="auth-robot-stage" aria-label="智能评审视觉形象">
+          <div class="auth-ghost-word ghost-top" aria-hidden="true">PEER</div>
+          <div class="auth-ghost-word ghost-bottom" aria-hidden="true">REVIEW</div>
+
+          <div class="auth-robot-badge">
+            <span class="auth-verified-dot" aria-hidden="true">
+              <svg viewBox="0 0 12 12"><path d="M2.2 6.2 4.7 8.5 9.8 3"/></svg>
+            </span>
+            <div class="auth-robot-badge-text">
+              <strong>Lab Peer Review</strong>
+              <span>匿名反馈 · 移动鼠标可透视扫描</span>
             </div>
           </div>
-        `
-            : `
-          <div class="auth-portal-tabs" role="tablist" aria-label="登录入口">
-            <button type="button" role="tab" aria-selected="${state.authTab === 'member-login'}" class="auth-portal-tab ${state.authTab === 'member-login' ? 'active' : ''}" data-auth-tab="member-login">组员登录</button>
-            <button type="button" role="tab" aria-selected="${state.authTab === 'leader-login'}" class="auth-portal-tab ${state.authTab === 'leader-login' ? 'active' : ''}" data-auth-tab="leader-login">组长登录</button>
+
+          <div class="auth-robot-hero awake" id="auth-robot-hero">
+            <div class="auth-robot-stack" id="auth-robot-stack">
+              <img class="auth-robot-front" src="${AUTH_ROBOT_ASSETS.heroFront}" alt="智能学术评审机械形象" decoding="async" />
+              <img class="auth-robot-back" id="auth-robot-back" src="${AUTH_ROBOT_ASSETS.heroBack}" alt="" aria-hidden="true" decoding="async" />
+            </div>
           </div>
+
+          <div class="auth-robot-controls">
+            <div class="auth-avatar-dock" aria-label="切换形象色调">
+              ${avatarButtonsHtml}
+            </div>
+            <button type="button" class="auth-breathe-btn active" id="auth-robot-breathe" aria-pressed="true" title="开关悬浮呼吸动效">
+              <span class="auth-breathe-dot"></span>
+              <span>呼吸动效</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="card auth-glass-card">
+          <div class="auth-card-head">
+            <div class="auth-count-pill">
+              <strong>论文评议</strong>
+              <small>邀请制加入</small>
+            </div>
+            <span class="auth-card-sub">对主讲人及其他成员匿名</span>
+          </div>
+
+          <div class="alert alert-info auth-privacy-box">
+            ${esc(CONFIG.PRIVACY_NOTICE)}
+          </div>
+
           ${
-            isLoginTab
-              ? `<p class="auth-role-summary ${portal === 'leader' ? 'leader' : ''}">${esc(roleSummary)}</p>`
-              : ''
+            !configured
+              ? `
+            <div class="alert alert-warn">
+              <strong>云端尚未配置</strong>：当前 <code>js/config.js</code> 中的 Supabase 地址与密钥为空。
+              为杜绝安全隐患，本系统<strong>不提供</strong>任何硬编码 <code>leader / 123456</code> 默认登录账号。
+              <div class="toolbar-row" style="margin-top:10px;">
+                <button type="button" class="btn btn-primary btn-sm" id="auth-sandbox-leader">体验组长视角（本地预览）</button>
+                <button type="button" class="btn btn-sm" id="auth-sandbox-member">体验成员视角（本地预览）</button>
+                <button type="button" class="btn btn-sm" id="auth-open-guide">查看部署指南</button>
+              </div>
+            </div>
+          `
+              : `
+            <div class="auth-portal-tabs" role="tablist" aria-label="登录入口">
+              <button type="button" role="tab" aria-selected="${state.authTab === 'member-login'}" class="auth-portal-tab ${state.authTab === 'member-login' ? 'active' : ''}" data-auth-tab="member-login">组员登录</button>
+              <button type="button" role="tab" aria-selected="${state.authTab === 'leader-login'}" class="auth-portal-tab ${state.authTab === 'leader-login' ? 'active' : ''}" data-auth-tab="leader-login">组长登录</button>
+            </div>
+            ${
+              isLoginTab
+                ? `<p class="auth-role-summary ${portal === 'leader' ? 'leader' : ''}">${esc(roleSummary)}</p>`
+                : ''
+            }
+            <div id="auth-form-mount"></div>
+            <div class="auth-secondary-links" aria-label="其他账号操作">
+              <button type="button" class="auth-text-link ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
+              <span class="auth-divider-dot" aria-hidden="true">·</span>
+              <button type="button" class="auth-text-link ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
+            </div>
+          `
           }
-          <div id="auth-form-mount"></div>
-          <div class="auth-secondary-links" aria-label="其他账号操作">
-            <button type="button" class="auth-text-link ${state.authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">邀请码注册</button>
-            <span class="auth-divider-dot" aria-hidden="true">·</span>
-            <button type="button" class="auth-text-link ${state.authTab === 'recover' ? 'active' : ''}" data-auth-tab="recover">找回密码</button>
-          </div>
-        `
-        }
+        </div>
       </div>
-    </div>
+    </section>
   `;
+
+  bindAuthRobotInteractions(main);
 
   if (!configured) {
     attachPasswordToggles(main);
